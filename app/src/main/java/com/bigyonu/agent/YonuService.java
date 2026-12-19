@@ -78,7 +78,7 @@ public class YonuService extends Service {
             try {
                 String key = getSharedPreferences("yonu", MODE_PRIVATE).getString("key", "");
                 String scr = YonuAcc.instance != null ? YonuAcc.instance.readScreen() : "";
-                URL url = new URL("https://googleapis.com" + key);
+                             URL url = new URL("https://generativelanguage." + "googleapis.com" + "/v1beta/models/gemini-2.5-flash:generateContent?key=" + key);
                 HttpURLConnection c = (HttpURLConnection) url.openConnection();
                 c.setRequestMethod("POST"); c.setRequestProperty("Content-Type", "application/json"); c.setDoOutput(true);
                 String p = "Tum Big Yonu ho, aik pyari aur natural awaz wala dostana Urdu assistant. User ka hukam: " + goal + ". Screen: " + scr +
