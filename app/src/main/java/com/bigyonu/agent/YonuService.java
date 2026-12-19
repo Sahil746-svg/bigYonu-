@@ -1,5 +1,3 @@
-
-
 package com.bigyonu.agent;
 
 import android.app.*;
@@ -63,14 +61,20 @@ public class YonuService extends Service {
             @Override public void onEndOfSpeech() {}
             @Override public void onPartialResults(Bundle b) {}
             @Override public void onEvent(int i, Bundle b) {}
-            @Override public void onError(int e) { h.postDelayed(() -> listen(), 800); }
+            @Override public void onError(int e) {
+                h.removeCallbacksAndMessages(null);
+                h.postDelayed(() -> {
+                    try { sr.cancel(); } catch (Exception ignored) {}
+                    listen();
+                }, 400);
+            }
             @Override public void onResults(Bundle r) {
                 ArrayList<String> m = r.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                 if (m != null && !m.isEmpty()) {
                     String txt = m.get(0).toLowerCase();
                     if (!isAwake) {
-                        if (txt.contains("yonu") || txt.contains("yono") || txt.contains("jono") || txt.contains("یونو")) {
-                            String clean = txt.replace("big yonu", "").replace("yonu", "").replace("yono", "").replace("jono", "").replace("یونو", "").trim();
+                        if (txt.contains("yonu") || txt.contains("یونو")) {
+                            String clean = txt.replace("big yonu", "").replace("yonu", "").replace("یونو", "").trim();
                             if (clean.length() > 2) {
                                 goal = clean; steps = 0; toast("Aap: " + goal); nextStep();
                             } else {
@@ -98,7 +102,7 @@ public class YonuService extends Service {
             i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
             i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ur-PK");
             sr.startListening(i);
-        } catch (Exception e) { h.postDelayed(this::listen, 1200); }
+        } catch (Exception e) { h.postDelayed(this::listen, 800); }
     }
     private boolean isOnline() {
         ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
@@ -153,10 +157,11 @@ public class YonuService extends Service {
             try {
                 String key = getSharedPreferences("yonu", MODE_PRIVATE).getString("key", "").trim();
                 String scr = YonuAcc.instance != null ? YonuAcc.instance.readScreen() : "";
-            URL url = new URL("https://generativelanguage." + "googleapis" + ".com/v1beta/models/gemini-2.5-flash:generateContent?key=" + key);
+                URL url = new URL("https://generativelanguage." + "googleapis" + ".com/v1beta/models/gemini-2.5-flash:generateContent?key=" + key);
                 HttpURLConnection c = (HttpURLConnection) url.openConnection();
                 c.setRequestMethod("POST");
                 c.setRequestProperty("Content-Type", "application/json");
+                c.setRequestProperty("x-goog-api-key", key);
                 c.setDoOutput(true);
                 String p = "Tumhara naam Yonu hai. Tum Ultron jaisi zaheen aur gehri soch rakhte ho aur Jarvis ki tarah user ke wafadar muhafiz ho. User ko 'jani' keh kar bulao aur uska khayal rakho. User ka hukum: '" + goal + "'. Screen: '" + scr + "'. Sirf JSON do: {\"a\":\"OPEN|CLICK|TYPE|SCROLL|DONE\",\"t\":\"target\",\"s\":\"jawab\"}. Rule: 's' mein jawab hamesha bilkul saaf Urdu script (اردو) mein likho taake awaaz saaf nikle, Roman Urdu bilkul na likhna.";
                 JSONObject body = new JSONObject().put("contents", new JSONArray().put(new JSONObject().put("parts", new JSONArray().put(new JSONObject().put("text", p)))));
@@ -194,3 +199,4 @@ public class YonuService extends Service {
     private void say(String m) { toast(m); tts.speak(m, TextToSpeech.QUEUE_FLUSH, null, "1"); h.postDelayed(this::listen, 2500); }
     @Override public IBinder onBind(Intent i) { return null; }
 }
+
