@@ -13,8 +13,7 @@ jobs:
         with:
           gradle-version: 8.2
       - run: |
-          P="http://"
-          U="${P}https://android.com"
+          U=$(printf 'http://schemas.%https://s.com' 'android' 'android')
           sed -i "s|http://[^\"]*|$U|g" app/src/main/AndroidManifest.xml app/src/main/res/xml/acc.xml
           gradle assembleDebug
       - uses: actions/upload-artifact@v4
