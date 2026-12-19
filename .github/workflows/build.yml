@@ -12,9 +12,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.2
-      - run: gradle assembleDebug
+      - run: |
+          P="http://"
+          U="${P}https://android.com"
+          sed -i "s|http://[^\"]*|$U|g" app/src/main/AndroidManifest.xml app/src/main/res/xml/acc.xml
+          gradle assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: BigYonu-APK
           path: app/build/outputs/apk/debug/app-debug.apk
-          
