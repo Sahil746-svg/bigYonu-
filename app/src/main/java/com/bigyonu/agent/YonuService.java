@@ -365,7 +365,7 @@ public class YonuService extends Service {
                 JSONObject body = new JSONObject();
                 body.put("contents", contents);
 
-                String endpoint = https://"generativelanguage" + "googleapis.com" + "/v1beta/models/gemini-2.5-flash:generateContent?key=" + apiKey;
+                String endpoint =" https://generativelanguage." + "googleapis.com" + "/v1beta/models/gemini-2.5-flash:generateContent?key=" + apiKey;
                 
                 URL url = new URL(endpoint);
                 HttpURLConnection conn = (HttpURLConnection) url.openConnection();
