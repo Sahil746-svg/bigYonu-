@@ -5,15 +5,12 @@ import android.content.*;
 import android.content.pm.*;
 import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
-import android.hardware.camera2.CameraManager;
-import android.media.AudioManager;
-import android.net.*;
+import android.media.*;
 import android.os.*;
 import android.provider.Settings;
 import android.speech.*;
 import android.speech.tts.*;
 import android.view.*;
-import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.*;
 import org.json.*;
 import java.io.*;
@@ -23,15 +20,14 @@ import java.util.*;
 public class YonuService extends Service {
     private SpeechRecognizer sr;
     private TextToSpeech tts;
-    private Handler h = new Handler(Looper.getMainLooper());
-    private Handler watchdogHandler = new Handler(Looper.getMainLooper());
+    private AudioManager audioManager;
+    private final Handler h = new Handler(Looper.getMainLooper());
+    private final Handler watchdog = new Handler(Looper.getMainLooper());
+
     private boolean isSpeaking = false;
     private boolean isListening = false;
     private boolean manualSleep = false;
     private long lastInteractionTime = 0;
-    private SharedPreferences memoryPrefs;
-    private BroadcastReceiver batteryReceiver;
-    private boolean lowBatteryWarned = false;
 
     private WindowManager wm;
     private TextView floatingMic;
@@ -40,83 +36,54 @@ public class YonuService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
-        memoryPrefs = getSharedPreferences("YonuLongTermMemory", MODE_PRIVATE);
+        audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
 
-        if (Build.VERSION.SDK_INT >= 26) {
-            getSystemService(NotificationManager.class).createNotificationChannel(
-                new NotificationChannel("y", "Big Yonu JARVIS", NotificationManager.IMPORTANCE_LOW));
+        try {
+            if (Build.VERSION.SDK_INT >= 26) {
+                NotificationChannel ch = new NotificationChannel("y", "Big Yonu", NotificationManager.IMPORTANCE_LOW);
+                getSystemService(NotificationManager.class).createNotificationChannel(ch);
+            }
             Notification notif = new Notification.Builder(this, "y")
-                .setContentTitle("Big Yonu Active")
-                .setContentText("Ji Sahil, Yonu haazir hai")
-                .setSmallIcon(android.R.drawable.ic_btn_speak_now).build();
+                    .setContentTitle("Big Yonu Active")
+                    .setContentText("Ji Sahil, Yonu haazir hai")
+                    .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                    .build();
+
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(1, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
             } else {
                 startForeground(1, notif);
             }
+        } catch (Exception e) {
+            stopSelf();
+            return;
         }
 
         createFloatingMic();
 
-        batteryReceiver = new BroadcastReceiver() {
-            @Override
-            public void onReceive(Context context, Intent intent) {
-                int level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
-                int status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
-                boolean isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING;
-                if (level > 0 && level <= 15 && !isCharging && !lowBatteryWarned) {
-                    lowBatteryWarned = true;
-                    say("Khabardar Sahil! Battery sirf " + level + " feesad reh gayi hai, foran charger lagao.");
-                } else if (level > 20) {
-                    lowBatteryWarned = false;
-                }
-            }
-        };
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(batteryReceiver, new IntentFilter(Intent.ACTION_BATTERY_CHANGED), Context.RECEIVER_NOT_EXPORTED);
-        } else {
-            registerReceiver(batteryReceiver, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
-        }
-
-        watchdogHandler.postDelayed(new Runnable() {
-            @Override
-            public void run() {
-                AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
-                boolean mediaPlaying = (am != null && am.isMusicActive());
-                if (mediaPlaying || manualSleep) {
-                    if (isListening && sr != null) {
-                        try { sr.cancel(); } catch (Exception ignored) {}
-                        isListening = false;
-                    }
-                    updateMicColor(Color.DKGRAY, "💤");
-                } else if (!isSpeaking && !isListening) {
-                    listen();
-                }
-                watchdogHandler.postDelayed(this, 3000);
-            }
-        }, 3000);        tts = new TextToSpeech(this, s -> {
+        tts = new TextToSpeech(this, s -> {
             if (s == TextToSpeech.SUCCESS) {
                 int res = tts.setLanguage(new Locale("ur", "PK"));
                 if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
                     tts.setLanguage(new Locale("hi", "IN"));
                 }
-                tts.setPitch(0.80f);
+                tts.setPitch(0.72f);
                 tts.setSpeechRate(0.95f);
                 tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                     @Override public void onStart(String id) {
                         isSpeaking = true;
-                        updateMicColor(Color.parseColor("#1E88E5"), "🔊");
+                        updateMicColor(Color.parseColor("#1E88E5"), "🗣️");
                     }
                     @Override public void onDone(String id) {
                         isSpeaking = false;
                         lastInteractionTime = System.currentTimeMillis();
                         h.removeCallbacksAndMessages(null);
-                        h.postDelayed(() -> listen(), 600);
+                        h.postDelayed(() -> listen(), 450);
                     }
                     @Override public void onError(String id) {
                         isSpeaking = false;
                         h.removeCallbacksAndMessages(null);
-                        h.postDelayed(() -> listen(), 600);
+                        h.postDelayed(() -> listen(), 450);
                     }
                 });
                 setupSpeechRecognizer();
@@ -124,6 +91,50 @@ public class YonuService extends Service {
                 say("Ji Sahil, Yonu haazir hai.");
             }
         });
+        watchdog.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    boolean mediaPlaying = (audioManager != null && audioManager.isMusicActive());
+                    if (mediaPlaying || manualSleep) {
+                        if (isListening && sr != null) {
+                            try { sr.cancel(); } catch (Exception ignored) {}
+                            isListening = false;
+                        }
+                        updateMicColor(Color.DKGRAY, "💤");
+                    } else if (!isSpeaking && !isListening) {
+                        listen();
+                    }
+                } catch (Exception ignored) {}
+                watchdog.postDelayed(this, 2500);
+            }
+        }, 2500);
+    }
+
+    private void routeAudio() {
+        try {
+            if (audioManager == null) return;
+            boolean btConnected = false;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                AudioDeviceInfo[] devices = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
+                for (AudioDeviceInfo d : devices) {
+                    int type = d.getType();
+                    if (type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP) {
+                        btConnected = true;
+                        break;
+                    }
+                }
+            }
+            if (btConnected) {
+                audioManager.setMode(AudioManager.MODE_IN_COMMUNICATION);
+                audioManager.startBluetoothSco();
+                audioManager.setBluetoothScoOn(true);
+            } else {
+                audioManager.stopBluetoothSco();
+                audioManager.setBluetoothScoOn(false);
+                audioManager.setMode(AudioManager.MODE_NORMAL);
+            }
+        } catch (Exception ignored) {}
     }
 
     private void createFloatingMic() {
@@ -143,13 +154,13 @@ public class YonuService extends Service {
             floatingMic.setBackground(micBg);
 
             int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                : WindowManager.LayoutParams.TYPE_PHONE;
+                    ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                    : WindowManager.LayoutParams.TYPE_PHONE;
 
             WindowManager.LayoutParams params = new WindowManager.LayoutParams(
-                130, 130, type,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-                PixelFormat.TRANSLUCENT);
+                    130, 130, type,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                    PixelFormat.TRANSLUCENT);
             params.gravity = Gravity.TOP | Gravity.END;
             params.x = 30;
             params.y = 180;
@@ -170,19 +181,22 @@ public class YonuService extends Service {
 
     private void updateMicColor(int color, String icon) {
         h.post(() -> {
-            if (floatingMic != null && micBg != null) {
-                micBg.setColor(color);
-                floatingMic.setText(icon);
-            }
+            try {
+                if (floatingMic != null && micBg != null) {
+                    micBg.setColor(color);
+                    floatingMic.setText(icon);
+                }
+            } catch (Exception ignored) {}
         });
     }
-
     private void setupSpeechRecognizer() {
         try {
             if (sr != null) {
                 try { sr.destroy(); } catch (Exception ignored) {}
                 sr = null;
             }
+            if (!SpeechRecognizer.isRecognitionAvailable(this)) return;
+
             sr = SpeechRecognizer.createSpeechRecognizer(this);
             sr.setRecognitionListener(new RecognitionListener() {
                 @Override public void onReadyForSpeech(Bundle b) {
@@ -202,42 +216,49 @@ public class YonuService extends Service {
                 @Override public void onError(int e) {
                     isListening = false;
                     updateMicColor(Color.DKGRAY, "🎙️");
-                    AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
-                    boolean mediaPlaying = (am != null && am.isMusicActive());
+                    if (e == SpeechRecognizer.ERROR_CLIENT || e == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
+                        setupSpeechRecognizer();
+                    }
+                    boolean mediaPlaying = (audioManager != null && audioManager.isMusicActive());
                     if (!isSpeaking && !mediaPlaying && !manualSleep) {
                         h.removeCallbacksAndMessages(null);
-                        h.postDelayed(() -> listen(), 1200);
+                        h.postDelayed(() -> listen(), 850);
                     }
                 }
 
-                @Override
-                public void onResults(Bundle r) {
+                @Override public void onResults(Bundle r) {
                     isListening = false;
-                    ArrayList<String> m = r.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                    if (m != null && !m.isEmpty()) {
-                        String txt = m.get(0).toLowerCase().trim();
-                        boolean hasWake = hasWakeWord(txt);
-                        boolean inConversation = (System.currentTimeMillis() - lastInteractionTime) < 25000;
+                    try {
+                        ArrayList<String> m = r.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                        if (m != null && !m.isEmpty()) {
+                            String txt = m.get(0).toLowerCase().trim();
+                            boolean hasWake = hasWakeWord(txt);
+                            boolean inConversation = (System.currentTimeMillis() - lastInteractionTime) < 35000;
 
-                        if (!hasWake && !inConversation) {
-                            h.postDelayed(() -> listen(), 800);
-                            return;
-                        }
+                            if (!hasWake && !inConversation) {
+                                h.postDelayed(() -> listen(), 500);
+                                return;
+                            }
 
-                        lastInteractionTime = System.currentTimeMillis();
-                        String clean = removeWakeWord(txt);
-                        if (clean.isEmpty()) {
-                            say("Ji Sahil, Yonu haazir hai.");
+                            lastInteractionTime = System.currentTimeMillis();
+                            String clean = removeWakeWord(txt);
+                            if (clean.isEmpty()) {
+                                say("Ji Sahil, Yonu haazir hai.");
+                            } else {
+                                toast("Suna: " + clean);
+                                handleCommand(clean);
+                            }
                         } else {
-                            toast("Suna: " + clean);
-                            handleCommand(clean);
+                            h.postDelayed(() -> listen(), 500);
                         }
-                    } else {
-                        h.postDelayed(() -> listen(), 800);
+                    } catch (Exception ignored) {
+                        h.postDelayed(() -> listen(), 500);
                     }
                 }
             });
-        } catch (Exception ignored) { isListening = false; }
+        } catch (Exception ignored) {
+            isListening = false;
+        }
     }
 
     private boolean hasWakeWord(String t) {
@@ -250,13 +271,14 @@ public class YonuService extends Service {
     }
 
     private void listen() {
-        AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
-        boolean mediaPlaying = (am != null && am.isMusicActive());
+        boolean mediaPlaying = (audioManager != null && audioManager.isMusicActive());
         if (isSpeaking || mediaPlaying || manualSleep) return;
 
         h.post(() -> {
             try {
+                routeAudio();
                 if (sr == null) setupSpeechRecognizer();
+                if (sr == null) return;
                 Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
                 i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
                 i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ur-PK");
@@ -266,7 +288,7 @@ public class YonuService extends Service {
             } catch (Exception e) {
                 isListening = false;
                 setupSpeechRecognizer();
-                h.postDelayed(this::listen, 1500);
+                h.postDelayed(this::listen, 1200);
             }
         });
     }
@@ -274,171 +296,43 @@ public class YonuService extends Service {
         if (g.contains("so jao") || g.contains("khamosh ho jao") || g.contains("chup ho jao")) {
             manualSleep = true;
             updateMicColor(Color.DKGRAY, "💤");
-            say("Theek hai Sahil, main khamosh ho raha hoon.");
+            say("Theak hai Sahil, jab zaroorat ho mic daba dena.");
             return;
         }
 
-        if (g.contains("back") || g.contains("peeche") || g.contains("wapas")) {
-            if (YonuAcc.instance != null) {
-                YonuAcc.instance.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK);
-                say("Back kar diya hai.");
-            } else {
-                say("Sahil pehle Accessibility settings mein Yonu ko on karein.");
-            }
-            return;
-        }
-
-        if (g.contains("torch") || g.contains("light") || g.contains("flash")) {
-            boolean turnOn = !(g.contains("off") || g.contains("band") || g.contains("bujha"));
-            toggleTorch(turnOn);
-            say(turnOn ? "Torch roshan kar di hai Sahil." : "Torch band kar di hai.");
-            return;
-        }
-
-        if (g.contains("volume") || g.contains("awaaz") || g.contains("awaz")) {
-            AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
-            if (g.contains("up") || g.contains("barha") || g.contains("zyada") || g.contains("tez")) {
-                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI);
-                say("Awaaz buland kar di hai.");
-            } else {
-                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI);
-                say("Awaaz kam kar di hai.");
-            }
-            return;
-        }
-
-        if (g.contains("wifi") || g.contains("wi-fi")) {
-            Intent i = new Intent(Settings.ACTION_WIFI_SETTINGS);
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(i);
-            say("Wi-Fi settings khol di hain.");
-            return;
-        }
-
-        if (g.contains("hotspot")) {
-            Intent i = new Intent(Settings.ACTION_WIRELESS_SETTINGS);
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(i);
-            say("Hotspot settings khol di hain.");
-            return;
-        }
-
-        if (g.contains("bluetooth")) {
-            Intent i = new Intent(Settings.ACTION_BLUETOOTH_SETTINGS);
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(i);
-            say("Bluetooth settings khol di hain.");
-            return;
-        }
-
-        if (g.equals("play") || g.contains("gaana chalao") || g.contains("band karo")) {
-            mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
-            say("Media command chala di hai.");
-            return;
-        }
-
-        if (g.contains("screen par kya hai") || g.contains("live dekho") || g.contains("screen dekho") || g.contains("parh kar batao")) {
-            String screenText = readCurrentScreenText();
-            if (screenText.isEmpty()) {
-                say("Sahil screen khali hai ya Accessibility ijazat band hai.");
-            } else {
-                askGemini("Mere mobile ki screen par abhi yeh likha aa raha hai, isay dekh kar samjhao: " + screenText);
-            }
-            return;
-        }
-
-        if (g.contains("scroll") || g.contains("neeche") || g.contains("upar")) {
-            if (YonuAcc.instance != null) {
-                YonuAcc.instance.scroll();
-                say("Screen aage barha di hai.");
-            } else {
-                say("Sahil pehle Accessibility settings mein Yonu ko on karein.");
-            }
-            return;
-        }
-
-        if (g.startsWith("click") || g.startsWith("dabao") || g.contains("par click")) {
-            String target = g.replace("click", "").replace("dabao", "").replace("par", "").trim();
-            if (YonuAcc.instance != null && YonuAcc.instance.click(target)) {
-                say(target + " par click kar diya hai.");
-            } else {
-                say("Screen par " + target + " nazar nahi aa raha, kya aap sahi naam batayenge?");
-            }
-            return;
-        }
-
-        if (g.startsWith("type") || g.startsWith("likho")) {
-            String text = g.replace("type", "").replace("likho", "").trim();
-            if (YonuAcc.instance != null && YonuAcc.instance.type(text)) {
-                say("Likh diya hai Sahil.");
-            } else {
-                say("Likhne ke liye koi box khula nahi hai.");
-            }
-            return;
-        }
-        if (g.contains("home")) {
-            Intent home = new Intent(Intent.ACTION_MAIN);
-            home.addCategory(Intent.CATEGORY_HOME);
-            home.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(home);
-            say("Home screen par wapas aa gaye hain.");
-            return;
-        }
-
-        if (g.startsWith("macro") || g.contains("agent chalao")) {
-            String macroName = g.replace("macro", "").replace("agent chalao", "").replace("chalao", "").trim();
-            Intent macroIntent = new Intent("com.bigyonu.RUN_MACRO");
-            macroIntent.putExtra("macro_name", macroName);
-            sendBroadcast(macroIntent);
-            say(macroName + " ka signal MacroDroid ko bhej diya hai.");
-            return;
-        }
-
-        if (g.startsWith("yaad rakh") || g.startsWith("save karo")) {
-            String fact = g.replace("yaad rakhna", "").replace("yaad rakho", "").replace("save karo", "").trim();
-            String oldMem = memoryPrefs.getString("notes", "");
-            memoryPrefs.edit().putString("notes", oldMem + " | " + fact).apply();
-            say("Yeh baat maine apne dimagh mein hamesha ke liye mehfooz kar li hai.");
-            return;
-        }
-
-        if (g.startsWith("open") || g.contains("kholo") || g.endsWith("chalao")) {
-            String appName = g.replace("open", "").replace("kholo", "").replace("chalao", "").replace("app", "").trim();
-            if (!appName.isEmpty() && openApp(appName)) {
-                say(appName + " khol raha hoon Sahil.");
+        if (g.contains("screen") || g.contains("kya likha") || g.contains("padho") || g.contains("dekho") || g.contains("samjhao") || g.contains("kya karna") || g.contains("kya karun")) {
+            if (YonuAcc.instance == null) {
+                say("Sahil pehle 3 number button daba kar Accessibility mein Big Yonu on karo, tabhi screen dikhegi.");
                 return;
             }
+            String screenText = YonuAcc.instance.readScreen();
+            if (screenText.isEmpty()) {
+                say("Sahil abhi screen par kuch likha hua nazar nahi aa raha.");
+            } else {
+                askGemini("Sahil abhi mobile ki is screen par hai aur poochh raha hai: '" + g + "'. Screen par yeh likha hai: [" + screenText + "]. Isay dekh kar Sahil ko ustaadon wale bharosemand andaaz mein samjhao ke yahan kya likha hai aur ab agla step kya lena hai.");
+            }
+            return;
         }
 
         askGemini(g);
     }
+
     private void askGemini(String userQuery) {
         String apiKey = getSharedPreferences("yonu", MODE_PRIVATE).getString("key", "").trim();
         if (apiKey.isEmpty()) {
-            say("Sahil pehle app khol kar apni Gemini API key save karein, tabhi mera online dimagh kaam karega.");
-            return;
-        }
-
-        if (!isInternetAvailable()) {
-            say("Sahil abhi Wi-Fi aur Hotspot dono band hain, main offline hoon. Offline mein aap mujhse torch, apps, volume, settings ya click karwa sakte hain.");
+            say("Sahil pehle app khol kar apni Gemini API key save karo.");
             return;
         }
 
         new Thread(() -> {
             try {
-                String savedMemory = memoryPrefs.getString("notes", "Abhi koi khas note save nahi hai.");
-                String systemInstruction =
-                    "Tumhara naam Yonu hai aur tum Sahil (Jani) ke sabse qabil aur samajhdar dost ho. " +
-                    "Sakht Rules: " +
-                    "1) Kabhi bhi Assalam o Alaikum, Salam, ya Mastermind mat bolna. Hamesha khud ko sirf Yonu bolna aur seedhi baat shuru karna. " +
-                    "2) Apna jawab hamesha aam bol-chaal wali saaf Pakistani Urdu (Urdu script) mein do taake voice bilkul Pakistani lehje mein bole. " +
-                    "3) Tumhara andaz ek sanjeeda, ba-waqar ustaad (teacher) aur commander jaisa hai. Tumhein sahi aur ghalat ka poora farq maloom hai—agar Sahil koi ghalat ya nuqsan-deh baat kare toh ustaad ki tarah pyar aur daleel se samjhao ke sahi rasta kya hai. " +
-                    "4) Agar Sahil ka sawal adhoora ho ya samajh na aaye, toh andaza lagane ke bajaye unse wazahat ke liye sawal poochho. " +
-                    "5) Har jawab 2 se 3 mukhtasar, asar-daar jumlon mein do. " +
-                    "6) Purani yaad-dasht: " + savedMemory;
+                String systemInstruction = "Tumhara naam Yonu hai aur tum Sahil (Jani) ke sabse qabil, tajarbakar aur bharosemand ustaad dost ho. "
+                        + "Sakht Rules: 1) Kabhi bhi Assalam o Alaikum, Salam, ya Mastermind mat bolna. Hamesha khud ko sirf Yonu bolna. "
+                        + "2) Tumhara andaaz bilkul asli Jarvis aur ustaadon jaisa pur-aitmad, seedha aur madadgar hona chahiye. "
+                        + "3) Apna jawab hamesha aam bol-chaal wali saaf Pakistani Urdu (Roman Urdu) mein do aur 2 se 3 mukhtasar jumlon mein fori hal batao.";
 
                 JSONObject textPart = new JSONObject();
-                textPart.put("text", systemInstruction + "\n\nSahil ki baat: " + userQuery);
+                textPart.put("text", systemInstruction + "\n\nSahil ka sawal: " + userQuery);
 
                 JSONArray parts = new JSONArray();
                 parts.put(textPart);
@@ -452,13 +346,14 @@ public class YonuService extends Service {
                 JSONObject body = new JSONObject();
                 body.put("contents", contents);
 
-                String endpoint = "https://generativelanguage." + "googleapis.com" + "/v1beta/models/gemini-2.5-flash:generateContent?key=" + apiKey;
-                URL url = new URL(endpoint);
+                String host = "generativelanguage." + "googleapis.com";
+                String path = "/v1beta/models/gemini-2.5-flash:generateContent?key=";
+                URL url = new URL("https://" + host + path + apiKey);
                 HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                 conn.setRequestMethod("POST");
                 conn.setRequestProperty("Content-Type", "application/json");
-                conn.setConnectTimeout(15000);
-                conn.setReadTimeout(15000);
+                conn.setConnectTimeout(12000);
+                conn.setReadTimeout(12000);
                 conn.setDoOutput(true);
 
                 OutputStream os = conn.getOutputStream();
@@ -467,7 +362,7 @@ public class YonuService extends Service {
 
                 int code = conn.getResponseCode();
                 if (code != 200) {
-                    h.post(() -> say("Sahil API key mein koi masla hai, code " + code + " aa raha hai. Zara key check karein."));
+                    h.post(() -> say("Sahil API key mein masla hai, code " + code + " aa raha hai."));
                     return;
                 }
 
@@ -488,110 +383,58 @@ public class YonuService extends Service {
 
                 h.post(() -> say(reply));
             } catch (Exception e) {
-                h.post(() -> say("Sahil internet ki raftar kamzor hai ya dimagh se rabta toot gaya hai, dobara bolein."));
+                h.post(() -> say("Sahil rabta nahi ho pa raha, dobara bolo."));
             }
         }).start();
     }
 
-    private String readCurrentScreenText() {
-        try {
-            if (YonuAcc.instance == null) return "";
-            AccessibilityNodeInfo root = YonuAcc.instance.getRootInActiveWindow();
-            if (root == null) return "";
-            StringBuilder sb = new StringBuilder();
-            collectText(root, sb);
-            return sb.toString().trim();
-        } catch (Exception e) {
-            return "";
-        }
+    private void toast(String m) {
+        h.post(() -> Toast.makeText(getApplicationContext(), m, Toast.LENGTH_SHORT).show());
     }
-
-    private void collectText(AccessibilityNodeInfo node, StringBuilder sb) {
-        if (node == null) return;
-        if (node.getText() != null) sb.append(node.getText()).append(" ");
-        for (int i = 0; i < node.getChildCount(); i++) {
-            collectText(node.getChild(i), sb);
-        }
-    }
-
-    private boolean isInternetAvailable() {
-        ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
-        if (cm == null) return false;
-        Network net = cm.getActiveNetwork();
-        if (net == null) return false;
-        NetworkCapabilities caps = cm.getNetworkCapabilities(net);
-        return caps != null && (
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
-        );
-    }
-
-    private void toggleTorch(boolean on) {
-        try {
-            CameraManager cm = (CameraManager) getSystemService(CAMERA_SERVICE);
-            String[] ids = cm.getCameraIdList();
-            if (ids.length > 0) cm.setTorchMode(ids[0], on);
-        } catch (Exception ignored) {}
-    }
-
-    private void mediaKey(int code) {
-        AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
-        am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, code));
-        am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, code));
-    }
-
-    private boolean openApp(String name) {
-        PackageManager pm = getPackageManager();
-        for (ResolveInfo info : pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)) {
-            if (info.loadLabel(pm).toString().toLowerCase().contains(name.toLowerCase())) {
-                Intent i = pm.getLaunchIntentForPackage(info.activityInfo.packageName);
-                if (i != null) {
-                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    startActivity(i);
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    private void toast(String m) { Toast.makeText(getApplicationContext(), m, Toast.LENGTH_SHORT).show(); }
 
     private void say(String m) {
         isSpeaking = true;
         isListening = false;
+        routeAudio();
         toast(m);
         h.removeCallbacksAndMessages(null);
-        try {
-            if (sr != null) {
-                sr.cancel();
-            }
-        } catch (Exception ignored) {}
-
-        Bundle params = new Bundle();
-        tts.speak(m, TextToSpeech.QUEUE_FLUSH, params, "YONUID");
-
+        try { if (sr != null) sr.cancel(); } catch (Exception ignored) {}
+        if (tts != null) {
+            Bundle params = new Bundle();
+            tts.speak(m, TextToSpeech.QUEUE_FLUSH, params, "YONUID");
+        }
         h.postDelayed(() -> {
             if (isSpeaking) {
                 isSpeaking = false;
                 listen();
             }
-        }, 4000);
+        }, 6000);
     }
 
     @Override
     public void onDestroy() {
-        watchdogHandler.removeCallbacksAndMessages(null);
-        if (batteryReceiver != null) unregisterReceiver(batteryReceiver);
+        watchdog.removeCallbacksAndMessages(null);
+        try {
+            if (audioManager != null) {
+                audioManager.stopBluetoothSco();
+                audioManager.setBluetoothScoOn(false);
+                audioManager.setMode(AudioManager.MODE_NORMAL);
+            }
+        } catch (Exception ignored) {}
         if (wm != null && floatingMic != null) {
             try { wm.removeView(floatingMic); } catch (Exception ignored) {}
         }
-        if (sr != null) sr.destroy();
-        if (tts != null) tts.shutdown();
+        if (sr != null) {
+            try { sr.destroy(); } catch (Exception ignored) {}
+        }
+        if (tts != null) {
+            try { tts.shutdown(); } catch (Exception ignored) {}
+        }
         super.onDestroy();
     }
 
-    @Override public IBinder onBind(Intent i) { return null; }
+    @Override
+    public IBinder onBind(Intent i) {
+        return null;
+    }
 }
-
