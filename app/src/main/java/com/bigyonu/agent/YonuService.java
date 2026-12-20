@@ -68,7 +68,7 @@ public class YonuService extends Service {
                     h.postDelayed(() -> {
                         try { sr.cancel(); } catch (Exception ignored) {}
                         listen();
-                    }, 500);
+                    }, 400);
                 }
             }
             @Override public void onResults(Bundle r) {
@@ -115,14 +115,12 @@ public class YonuService extends Service {
         try {
             Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
             i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN");
-            i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
+            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault());
             sr.startListening(i);
         } catch (Exception e) {
             h.postDelayed(this::listen, 800);
         }
     }
-
     private void handleCommand(String g) {
         if (g.contains("kaise ho") || g.contains("haal") || g.contains("kya haal")) {
             say("Main bilkul theek hun jani, aap sunayein tabiyat kaisi hai?");
@@ -157,7 +155,6 @@ public class YonuService extends Service {
         if (g.contains("play") || g.contains("chalao")) {
             mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY); say("Gaana chala diya jani."); return;
         }
-
         if (g.contains("scroll") || g.contains("neeche") || g.contains("upar")) {
             if (YonuAcc.instance != null) {
                 YonuAcc.instance.scroll();
