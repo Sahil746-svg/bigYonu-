@@ -1,10 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://android.com">
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
-    <queries><intent><action android:name="android.intent.action.MAIN"/></intent></queries>
-    <application android:label="Big Yonu" android:icon="@drawable/image_39086718" android:roundIcon="@drawable/image_39086718" android:theme="@style/Theme.AppCompat.Light.NoActionBar">
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN"/>
+        </intent>
+    </queries>
+    <application
+        android:label="Big Yonu"
+        android:icon="@drawable/image_39086718"
+        android:roundIcon="@drawable/image_39086718"
+        android:theme="@style/Theme.AppCompat.Light.NoActionBar">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
@@ -13,7 +22,9 @@
         </activity>
         <service android:name=".YonuService" android:foregroundServiceType="microphone"/>
         <service android:name=".YonuAcc" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:exported="true">
-            <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService"/>
+            </intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/acc"/>
         </service>
     </application>
