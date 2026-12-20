@@ -2,6 +2,7 @@ package com.bigyonu.agent;
 
 import android.Manifest;
 import android.content.*;
+import android.net.Uri;
 import android.os.*;
 import android.provider.Settings;
 import android.widget.*;
@@ -30,19 +31,34 @@ public class MainActivity extends AppCompatActivity {
             Toast.makeText(this, "Key Save Ho Gayi!", Toast.LENGTH_SHORT).show();
         });
 
+        Button overlayBtn = new Button(this);
+        overlayBtn.setText("2. Screen Upar Mic Ijazat Dein");
+        overlayBtn.setOnClickListener(v -> {
+            if (!Settings.canDrawOverlays(this)) {
+                Intent intent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()));
+                startActivity(intent);
+            } else {
+                Toast.makeText(this, "Upar Mic Pehle Se Allow Hai!", Toast.LENGTH_SHORT).show();
+            }
+        });
+
         Button accBtn = new Button(this);
-        accBtn.setText("2. Screen Control On Karein");
+        accBtn.setText("3. Screen Control On Karein");
         accBtn.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
 
         Button startBtn = new Button(this);
-        startBtn.setText("3. Big Yonu Shuru Karein (Hide)");
+        startBtn.setText("4. Big Yonu Shuru Karein");
         startBtn.setOnClickListener(v -> {
+            if (!Settings.canDrawOverlays(this)) {
+                Toast.makeText(this, "Pehle Button 2 daba kar Screen Upar Mic ki ijazat dein!", Toast.LENGTH_LONG).show();
+                return;
+            }
             Intent i = new Intent(this, YonuService.class);
             if (Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
             moveTaskToBack(true);
         });
 
-        l.addView(keyBox); l.addView(saveBtn); l.addView(accBtn); l.addView(startBtn);
+        l.addView(keyBox); l.addView(saveBtn); l.addView(overlayBtn); l.addView(accBtn); l.addView(startBtn);
         setContentView(l);
     }
 }
