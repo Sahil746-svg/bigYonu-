@@ -22,7 +22,11 @@ public class YonuService extends Service {
     private SpeechRecognizer sr;
     private TextToSpeech tts;
     private Handler h = new Handler(Looper.getMainLooper());
+    private Handler watchdogHandler = new Handler(Looper.getMainLooper());
     private boolean isSpeaking = false;
+    private boolean isListening = false;
+    private boolean manualSleep = false;
+    private long lastInteractionTime = 0;
     private SharedPreferences memoryPrefs;
     private BroadcastReceiver batteryReceiver;
     private boolean lowBatteryWarned = false;
@@ -36,12 +40,11 @@ public class YonuService extends Service {
             getSystemService(NotificationManager.class).createNotificationChannel(
                 new NotificationChannel("y", "Big Yonu JARVIS", NotificationManager.IMPORTANCE_LOW));
             startForeground(1, new Notification.Builder(this, "y")
-                .setContentTitle("Big Yonu Mastermind Active")
-                .setContentText("Hukam karein Jani, main sun raha hoon")
+                .setContentTitle("Big Yonu Active")
+                .setContentText("Ji Sahil, Yonu haazir hai")
                 .setSmallIcon(android.R.drawable.ic_btn_speak_now).build());
         }
 
-        // PURANI BAAT: Bina Bataye Khatre Se Alert (Battery Low Warning)
         batteryReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
@@ -50,115 +53,161 @@ public class YonuService extends Service {
                 boolean isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING;
                 if (level > 0 && level <= 15 && !isCharging && !lowBatteryWarned) {
                     lowBatteryWarned = true;
-                    say("Khabardar Jani! Battery sirf " + level + " feesad reh gayi hai, foran charger lagao.");
+                    say("Khabardar Sahil! Battery sirf " + level + " feesad reh gayi hai, foran charger lagao.");
                 } else if (level > 20) {
                     lowBatteryWarned = false;
                 }
             }
         };
-        registerReceiver(batteryReceiver, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
-        // Original JARVIS Deep Voice + Pure Pakistani Urdu
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(batteryReceiver, new IntentFilter(Intent.ACTION_BATTERY_CHANGED), Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(batteryReceiver, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        }
+
+        watchdogHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+                boolean mediaPlaying = (am != null && am.isMusicActive());
+                if (mediaPlaying || manualSleep) {
+                    if (isListening && sr != null) {
+                        try { sr.cancel(); } catch (Exception ignored) {}
+                        isListening = false;
+                    }
+                } else if (!isSpeaking && !isListening) {
+                    listen();
+                }
+                watchdogHandler.postDelayed(this, 2000);
+            }
+        }, 2000);
         tts = new TextToSpeech(this, s -> {
             if (s == TextToSpeech.SUCCESS) {
                 int res = tts.setLanguage(new Locale("ur", "PK"));
                 if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
                     tts.setLanguage(new Locale("hi", "IN"));
                 }
-                tts.setPitch(0.80f);      // Original JARVIS jaisi bhaari aur sanjeeda awaaz
-                tts.setSpeechRate(0.95f); // Saaf aur ustaadana raftaar
+                tts.setPitch(0.80f);
+                tts.setSpeechRate(0.95f);
                 tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                     @Override public void onStart(String id) { isSpeaking = true; }
                     @Override public void onDone(String id) {
                         isSpeaking = false;
+                        lastInteractionTime = System.currentTimeMillis();
                         h.removeCallbacksAndMessages(null);
-                        h.postDelayed(() -> listen(), 800);
+                        h.postDelayed(() -> listen(), 700);
                     }
                     @Override public void onError(String id) {
                         isSpeaking = false;
                         h.removeCallbacksAndMessages(null);
-                        h.postDelayed(() -> listen(), 800);
+                        h.postDelayed(() -> listen(), 700);
                     }
                 });
-                say("Assalam o Alaikum Jani. Yonu Mastermind hazir hai. Batao aaj kya seekhna ya karna hai?");
+                lastInteractionTime = System.currentTimeMillis();
+                say("Ji Sahil, Yonu haazir hai.");
             }
         });
-
-        setupSpeechRecognizer();
     }
 
     private void setupSpeechRecognizer() {
-        if (sr != null) {
-            try { sr.destroy(); } catch (Exception ignored) {}
-        }
-        sr = SpeechRecognizer.createSpeechRecognizer(this);
-        sr.setRecognitionListener(new RecognitionListener() {
-            @Override public void onReadyForSpeech(Bundle b) {}
-            @Override public void onBeginningOfSpeech() {}
-            @Override public void onRmsChanged(float v) {}
-            @Override public void onBufferReceived(byte[] b) {}
-            @Override public void onEndOfSpeech() {}
-            @Override public void onPartialResults(Bundle b) {}
-            @Override public void onEvent(int i, Bundle b) {}
-
-            @Override public void onError(int e) {
-                if (!isSpeaking) {
-                    h.removeCallbacksAndMessages(null);
-                    h.postDelayed(() -> listen(), 1200);
-                }
+        try {
+            if (sr != null) {
+                sr.destroy();
+                sr = null;
             }
+            sr = SpeechRecognizer.createSpeechRecognizer(this);
+            sr.setRecognitionListener(new RecognitionListener() {
+                @Override public void onReadyForSpeech(Bundle b) { isListening = true; }
+                @Override public void onBeginningOfSpeech() {}
+                @Override public void onRmsChanged(float v) {}
+                @Override public void onBufferReceived(byte[] b) {}
+                @Override public void onEndOfSpeech() { isListening = false; }
+                @Override public void onPartialResults(Bundle b) {}
+                @Override public void onEvent(int i, Bundle b) {}
 
-            @Override
-            public void onResults(Bundle r) {
-                ArrayList<String> m = r.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                if (m != null && !m.isEmpty()) {
-                    String txt = m.get(0).toLowerCase().trim();
-                    if (txt.length() < 2) {
-                        say("Jani aapki baat saaf samajh nahi aayi, zara dobara wazahat se bolein?");
-                        return;
+                @Override public void onError(int e) {
+                    isListening = false;
+                    AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+                    boolean mediaPlaying = (am != null && am.isMusicActive());
+                    if (!isSpeaking && !mediaPlaying && !manualSleep) {
+                        h.removeCallbacksAndMessages(null);
+                        h.postDelayed(() -> listen(), 1000);
                     }
-                    toast("Suna: " + txt);
-                    String clean = removeWakeWord(txt);
-                    if (!clean.isEmpty()) {
-                        handleCommand(clean);
+                }
+
+                @Override
+                public void onResults(Bundle r) {
+                    isListening = false;
+                    ArrayList<String> m = r.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                    if (m != null && !m.isEmpty()) {
+                        String txt = m.get(0).toLowerCase().trim();
+                        boolean hasWake = hasWakeWord(txt);
+                        boolean inConversation = (System.currentTimeMillis() - lastInteractionTime) < 20000;
+
+                        if (!hasWake && !inConversation) {
+                            h.postDelayed(() -> listen(), 800);
+                            return;
+                        }
+
+                        lastInteractionTime = System.currentTimeMillis();
+                        String clean = removeWakeWord(txt);
+                        if (clean.isEmpty()) {
+                            say("Ji Sahil, Yonu haazir hai.");
+                        } else {
+                            toast("Suna: " + clean);
+                            handleCommand(clean);
+                        }
                     } else {
-                        say("Ji Jani, poori tawajjo aap par hai, apna hukam batayein.");
+                        h.postDelayed(() -> listen(), 800);
                     }
-                } else {
-                    h.postDelayed(() -> listen(), 800);
                 }
-            }
-        });
+            });
+        } catch (Exception ignored) { isListening = false; }
+    }
+
+    private boolean hasWakeWord(String t) {
+        return t.contains("yonu") || t.contains("you know") || t.contains("younus") || t.contains("jarvis") || t.contains("یونو");
     }
 
     private String removeWakeWord(String t) {
         return t.replace("big yonu", "").replace("yonu", "").replace("you know", "")
-                .replace("younus", "").replace("jarvis", "").trim();
+                .replace("younus", "").replace("jarvis", "").replace("یونو", "").trim();
     }
 
     private void listen() {
-        if (isSpeaking) return;
-        try {
-            sr.cancel();
-            Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ur-PK");
-            i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L);
-            i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false);
-            sr.startListening(i);
-        } catch (Exception e) {
-            h.postDelayed(this::listen, 1500);
-        }
+        AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+        boolean mediaPlaying = (am != null && am.isMusicActive());
+        if (isSpeaking || mediaPlaying || manualSleep) return;
+
+        h.post(() -> {
+            try {
+                setupSpeechRecognizer();
+                Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ur-PK");
+                i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false);
+                sr.startListening(i);
+                isListening = true;
+            } catch (Exception e) {
+                isListening = false;
+                h.postDelayed(this::listen, 1500);
+            }
+        });
     }
     private void handleCommand(String g) {
-        // 1. TORCH / FLASHLIGHT
-        if (g.contains("torch") || g.contains("light") || g.contains("flash")) {
-            boolean turnOn = !(g.contains("off") || g.contains("band") || g.contains("bujha"));
-            toggleTorch(turnOn);
-            say(turnOn ? "Torch roshan kar di hai Jani." : "Torch band kar di hai.");
+        if (g.contains("so jao") || g.contains("khamosh ho jao") || g.contains("chup ho jao")) {
+            manualSleep = true;
+            say("Theek hai Sahil, main khamosh ho raha hoon. Jab zaroorat ho toh app dobara shuru karke bula lena.");
             return;
         }
 
-        // 2. VOLUME CONTROL
+        if (g.contains("torch") || g.contains("light") || g.contains("flash")) {
+            boolean turnOn = !(g.contains("off") || g.contains("band") || g.contains("bujha"));
+            toggleTorch(turnOn);
+            say(turnOn ? "Torch roshan kar di hai Sahil." : "Torch band kar di hai.");
+            return;
+        }
+
         if (g.contains("volume") || g.contains("awaaz") || g.contains("awaz")) {
             AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
             if (g.contains("up") || g.contains("barha") || g.contains("zyada") || g.contains("tez")) {
@@ -171,7 +220,6 @@ public class YonuService extends Service {
             return;
         }
 
-        // 3. WIFI / HOTSPOT / BLUETOOTH
         if (g.contains("wifi") || g.contains("wi-fi")) {
             Intent i = new Intent(Settings.ACTION_WIFI_SETTINGS);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -196,31 +244,28 @@ public class YonuService extends Service {
             return;
         }
 
-        // 4. MEDIA PLAY / PAUSE
         if (g.equals("play") || g.contains("gaana chalao") || g.contains("band karo")) {
             mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
             say("Media command chala di hai.");
             return;
         }
 
-        // 5. LIVE DEKHNA (Screen par kya likha hai parh kar batana)
         if (g.contains("screen par kya hai") || g.contains("live dekho") || g.contains("screen dekho") || g.contains("parh kar batao")) {
             String screenText = readCurrentScreenText();
             if (screenText.isEmpty()) {
-                say("Jani screen khali hai ya Accessibility ijazat band hai.");
+                say("Sahil screen khali hai ya Accessibility ijazat band hai.");
             } else {
                 askGemini("Mere mobile ki screen par abhi yeh likha aa raha hai, isay dekh kar samjhao: " + screenText);
             }
             return;
         }
 
-        // 6. SCROLL, CLICK, TYPE
         if (g.contains("scroll") || g.contains("neeche") || g.contains("upar")) {
             if (YonuAcc.instance != null) {
                 YonuAcc.instance.scroll();
                 say("Screen aage barha di hai.");
             } else {
-                say("Jani pehle Accessibility settings mein Yonu ko on karein.");
+                say("Sahil pehle Accessibility settings mein Yonu ko on karein.");
             }
             return;
         }
@@ -238,12 +283,12 @@ public class YonuService extends Service {
         if (g.startsWith("type") || g.startsWith("likho")) {
             String text = g.replace("type", "").replace("likho", "").trim();
             if (YonuAcc.instance != null && YonuAcc.instance.type(text)) {
-                say("Likh diya hai Jani.");
+                say("Likh diya hai Sahil.");
             } else {
                 say("Likhne ke liye koi box khula nahi hai.");
             }
             return;
-        }        // 7. HOME SCREEN
+        }
         if (g.contains("home")) {
             Intent home = new Intent(Intent.ACTION_MAIN);
             home.addCategory(Intent.CATEGORY_HOME);
@@ -253,7 +298,6 @@ public class YonuService extends Service {
             return;
         }
 
-        // 8. MACRODROID BRIDGE
         if (g.startsWith("macro") || g.contains("agent chalao")) {
             String macroName = g.replace("macro", "").replace("agent chalao", "").replace("chalao", "").trim();
             Intent macroIntent = new Intent("com.bigyonu.RUN_MACRO");
@@ -263,7 +307,6 @@ public class YonuService extends Service {
             return;
         }
 
-        // 9. LONG-TERM MEMORY (Yaad rakhna aur bhoolna)
         if (g.startsWith("yaad rakh") || g.startsWith("save karo")) {
             String fact = g.replace("yaad rakhna", "").replace("yaad rakho", "").replace("save karo", "").trim();
             String oldMem = memoryPrefs.getString("notes", "");
@@ -272,27 +315,25 @@ public class YonuService extends Service {
             return;
         }
 
-        // 10. OPEN ANY APP
         if (g.startsWith("open") || g.contains("kholo") || g.endsWith("chalao")) {
             String appName = g.replace("open", "").replace("kholo", "").replace("chalao", "").replace("app", "").trim();
             if (!appName.isEmpty() && openApp(appName)) {
-                say(appName + " khol raha hoon Jani.");
+                say(appName + " khol raha hoon Sahil.");
                 return;
             }
         }
 
-        // 11. COMPUTER MASTERMIND (Har aam baat, samajh aur tahkeek ke liye)
         askGemini(g);
     }
     private void askGemini(String userQuery) {
         String apiKey = getSharedPreferences("yonu", MODE_PRIVATE).getString("key", "").trim();
         if (apiKey.isEmpty()) {
-            say("Jani pehle app khol kar apni Gemini API key save karein, tabhi mera online dimagh kaam karega.");
+            say("Sahil pehle app khol kar apni Gemini API key save karein, tabhi mera online dimagh kaam karega.");
             return;
         }
 
         if (!isInternetAvailable()) {
-            say("Jani abhi Wi-Fi aur Hotspot dono band hain, main offline hoon. Offline mein aap mujhse torch, apps, volume, settings ya click karwa sakte hain.");
+            say("Sahil abhi Wi-Fi aur Hotspot dono band hain, main offline hoon. Offline mein aap mujhse torch, apps, volume, settings ya click karwa sakte hain.");
             return;
         }
 
@@ -300,17 +341,17 @@ public class YonuService extends Service {
             try {
                 String savedMemory = memoryPrefs.getString("notes", "Abhi koi khas note save nahi hai.");
                 String systemInstruction =
-                    "Tumhara naam Yonu (J.A.R.V.I.S.) hai. Tum ek computer mastermind aur Jani ke sabse qabil, samajhdar dost ho. " +
-                    "Tumhara andaz ek sanjeeda, ba-waqar ustaad (teacher) aur commander jaisa hai. " +
-                    "Rules: " +
-                    "1) Apna jawab hamesha aam bol-chaal wali saaf Pakistani Urdu (Urdu script) mein do taake voice bilkul Pakistani lehje mein bole. " +
-                    "2) Tumhein sahi aur ghalat ka poora farq maloom hai—agar Jani koi ghalat ya nuqsan-deh baat kare toh ustaad ki tarah pyar aur daleel se samjhao ke sahi rasta kya hai. " +
-                    "3) Agar Jani ka sawal adhoora ho ya samajh na aaye, toh andaza lagane ke bajaye unse wazahat ke liye sawal poochho. " +
-                    "4) Har jawab 2 se 3 mukhtasar, asar-daar jumlon mein do. " +
-                    "5) Purani yaad-dasht: " + savedMemory;
+                    "Tumhara naam Yonu hai aur tum Sahil (Jani) ke sabse qabil aur samajhdar dost ho. " +
+                    "Sakht Rules: " +
+                    "1) Kabhi bhi Assalam o Alaikum, Salam, ya Mastermind mat bolna. Hamesha khud ko sirf Yonu bolna aur seedhi baat shuru karna. " +
+                    "2) Apna jawab hamesha aam bol-chaal wali saaf Pakistani Urdu (Urdu script) mein do taake voice bilkul Pakistani lehje mein bole. " +
+                    "3) Tumhara andaz ek sanjeeda, ba-waqar ustaad (teacher) aur commander jaisa hai. Tumhein sahi aur ghalat ka poora farq maloom hai—agar Sahil koi ghalat ya nuqsan-deh baat kare toh ustaad ki tarah pyar aur daleel se samjhao ke sahi rasta kya hai. " +
+                    "4) Agar Sahil ka sawal adhoora ho ya samajh na aaye, toh andaza lagane ke bajaye unse wazahat ke liye sawal poochho. " +
+                    "5) Har jawab 2 se 3 mukhtasar, asar-daar jumlon mein do. " +
+                    "6) Purani yaad-dasht: " + savedMemory;
 
                 JSONObject textPart = new JSONObject();
-                textPart.put("text", systemInstruction + "\n\nJani ki baat: " + userQuery);
+                textPart.put("text", systemInstruction + "\n\nSahil ki baat: " + userQuery);
 
                 JSONArray parts = new JSONArray();
                 parts.put(textPart);
@@ -324,7 +365,8 @@ public class YonuService extends Service {
                 JSONObject body = new JSONObject();
                 body.put("contents", contents);
 
-                String endpoint = "https://googleapis.com" + apiKey;
+                String endpoint = https://"generativelanguage" + "googleapis.com" + "/v1beta/models/gemini-2.5-flash:generateContent?key=" + apiKey;
+                
                 URL url = new URL(endpoint);
                 HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                 conn.setRequestMethod("POST");
@@ -339,7 +381,7 @@ public class YonuService extends Service {
 
                 int code = conn.getResponseCode();
                 if (code != 200) {
-                    h.post(() -> say("Jani API key mein koi masla hai, code " + code + " aa raha hai. Zara key check karein."));
+                    h.post(() -> say("Sahil API key mein koi masla hai, code " + code + " aa raha hai. Zara key check karein."));
                     return;
                 }
 
@@ -360,7 +402,7 @@ public class YonuService extends Service {
 
                 h.post(() -> say(reply));
             } catch (Exception e) {
-                h.post(() -> say("Jani internet ki raftar kamzor hai ya dimagh se rabta toot gaya hai, dobara bolein."));
+                h.post(() -> say("Sahil internet ki raftar kamzor hai ya dimagh se rabta toot gaya hai, dobara bolein."));
             }
         }).start();
     }
@@ -432,16 +474,30 @@ public class YonuService extends Service {
 
     private void say(String m) {
         isSpeaking = true;
+        isListening = false;
         toast(m);
-        if (sr != null) {
-            try { sr.cancel(); } catch (Exception ignored) {}
-        }
+        h.removeCallbacksAndMessages(null);
+        try {
+            if (sr != null) {
+                sr.destroy();
+                sr = null;
+            }
+        } catch (Exception ignored) {}
+
         Bundle params = new Bundle();
         tts.speak(m, TextToSpeech.QUEUE_FLUSH, params, "YONUID");
+
+        h.postDelayed(() -> {
+            if (isSpeaking) {
+                isSpeaking = false;
+                listen();
+            }
+        }, 5000);
     }
 
     @Override
     public void onDestroy() {
+        watchdogHandler.removeCallbacksAndMessages(null);
         if (batteryReceiver != null) unregisterReceiver(batteryReceiver);
         if (sr != null) sr.destroy();
         if (tts != null) tts.shutdown();
@@ -450,4 +506,3 @@ public class YonuService extends Service {
 
     @Override public IBinder onBind(Intent i) { return null; }
 }
-
