@@ -3,6 +3,8 @@ package com.bigyonu.agent;
 import android.app.*;
 import android.content.*;
 import android.content.pm.*;
+import android.graphics.*;
+import android.graphics.drawable.GradientDrawable;
 import android.hardware.camera2.CameraManager;
 import android.media.AudioManager;
 import android.net.*;
@@ -10,9 +12,9 @@ import android.os.*;
 import android.provider.Settings;
 import android.speech.*;
 import android.speech.tts.*;
-import android.view.KeyEvent;
+import android.view.*;
 import android.view.accessibility.AccessibilityNodeInfo;
-import android.widget.Toast;
+import android.widget.*;
 import org.json.*;
 import java.io.*;
 import java.net.*;
@@ -31,6 +33,10 @@ public class YonuService extends Service {
     private BroadcastReceiver batteryReceiver;
     private boolean lowBatteryWarned = false;
 
+    private WindowManager wm;
+    private TextView floatingMic;
+    private GradientDrawable micBg;
+
     @Override
     public void onCreate() {
         super.onCreate();
@@ -39,11 +45,18 @@ public class YonuService extends Service {
         if (Build.VERSION.SDK_INT >= 26) {
             getSystemService(NotificationManager.class).createNotificationChannel(
                 new NotificationChannel("y", "Big Yonu JARVIS", NotificationManager.IMPORTANCE_LOW));
-            startForeground(1, new Notification.Builder(this, "y")
+            Notification notif = new Notification.Builder(this, "y")
                 .setContentTitle("Big Yonu Active")
                 .setContentText("Ji Sahil, Yonu haazir hai")
-                .setSmallIcon(android.R.drawable.ic_btn_speak_now).build());
+                .setSmallIcon(android.R.drawable.ic_btn_speak_now).build();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(1, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
+            } else {
+                startForeground(1, notif);
+            }
         }
+
+        createFloatingMic();
 
         batteryReceiver = new BroadcastReceiver() {
             @Override
@@ -75,13 +88,13 @@ public class YonuService extends Service {
                         try { sr.cancel(); } catch (Exception ignored) {}
                         isListening = false;
                     }
+                    updateMicColor(Color.DKGRAY, "💤");
                 } else if (!isSpeaking && !isListening) {
                     listen();
                 }
-                watchdogHandler.postDelayed(this, 2000);
+                watchdogHandler.postDelayed(this, 3000);
             }
-        }, 2000);
-        tts = new TextToSpeech(this, s -> {
+        }, 3000);        tts = new TextToSpeech(this, s -> {
             if (s == TextToSpeech.SUCCESS) {
                 int res = tts.setLanguage(new Locale("ur", "PK"));
                 if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
@@ -90,21 +103,76 @@ public class YonuService extends Service {
                 tts.setPitch(0.80f);
                 tts.setSpeechRate(0.95f);
                 tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
-                    @Override public void onStart(String id) { isSpeaking = true; }
+                    @Override public void onStart(String id) {
+                        isSpeaking = true;
+                        updateMicColor(Color.parseColor("#1E88E5"), "🔊");
+                    }
                     @Override public void onDone(String id) {
                         isSpeaking = false;
                         lastInteractionTime = System.currentTimeMillis();
                         h.removeCallbacksAndMessages(null);
-                        h.postDelayed(() -> listen(), 700);
+                        h.postDelayed(() -> listen(), 600);
                     }
                     @Override public void onError(String id) {
                         isSpeaking = false;
                         h.removeCallbacksAndMessages(null);
-                        h.postDelayed(() -> listen(), 700);
+                        h.postDelayed(() -> listen(), 600);
                     }
                 });
+                setupSpeechRecognizer();
                 lastInteractionTime = System.currentTimeMillis();
                 say("Ji Sahil, Yonu haazir hai.");
+            }
+        });
+    }
+
+    private void createFloatingMic() {
+        try {
+            if (!Settings.canDrawOverlays(this)) return;
+            wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+            floatingMic = new TextView(this);
+            floatingMic.setText("🎙️");
+            floatingMic.setTextSize(22f);
+            floatingMic.setGravity(Gravity.CENTER);
+            floatingMic.setTextColor(Color.WHITE);
+
+            micBg = new GradientDrawable();
+            micBg.setShape(GradientDrawable.OVAL);
+            micBg.setColor(Color.DKGRAY);
+            micBg.setStroke(4, Color.WHITE);
+            floatingMic.setBackground(micBg);
+
+            int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                : WindowManager.LayoutParams.TYPE_PHONE;
+
+            WindowManager.LayoutParams params = new WindowManager.LayoutParams(
+                130, 130, type,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                PixelFormat.TRANSLUCENT);
+            params.gravity = Gravity.TOP | Gravity.END;
+            params.x = 30;
+            params.y = 180;
+
+            floatingMic.setOnClickListener(v -> {
+                manualSleep = false;
+                lastInteractionTime = System.currentTimeMillis();
+                if (isSpeaking && tts != null) {
+                    tts.stop();
+                    isSpeaking = false;
+                }
+                listen();
+            });
+
+            wm.addView(floatingMic, params);
+        } catch (Exception ignored) {}
+    }
+
+    private void updateMicColor(int color, String icon) {
+        h.post(() -> {
+            if (floatingMic != null && micBg != null) {
+                micBg.setColor(color);
+                floatingMic.setText(icon);
             }
         });
     }
@@ -112,26 +180,33 @@ public class YonuService extends Service {
     private void setupSpeechRecognizer() {
         try {
             if (sr != null) {
-                sr.destroy();
+                try { sr.destroy(); } catch (Exception ignored) {}
                 sr = null;
             }
             sr = SpeechRecognizer.createSpeechRecognizer(this);
             sr.setRecognitionListener(new RecognitionListener() {
-                @Override public void onReadyForSpeech(Bundle b) { isListening = true; }
+                @Override public void onReadyForSpeech(Bundle b) {
+                    isListening = true;
+                    updateMicColor(Color.parseColor("#00C853"), "🎙️");
+                }
                 @Override public void onBeginningOfSpeech() {}
                 @Override public void onRmsChanged(float v) {}
                 @Override public void onBufferReceived(byte[] b) {}
-                @Override public void onEndOfSpeech() { isListening = false; }
+                @Override public void onEndOfSpeech() {
+                    isListening = false;
+                    updateMicColor(Color.parseColor("#FFA000"), "⏳");
+                }
                 @Override public void onPartialResults(Bundle b) {}
                 @Override public void onEvent(int i, Bundle b) {}
 
                 @Override public void onError(int e) {
                     isListening = false;
+                    updateMicColor(Color.DKGRAY, "🎙️");
                     AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
                     boolean mediaPlaying = (am != null && am.isMusicActive());
                     if (!isSpeaking && !mediaPlaying && !manualSleep) {
                         h.removeCallbacksAndMessages(null);
-                        h.postDelayed(() -> listen(), 1000);
+                        h.postDelayed(() -> listen(), 1200);
                     }
                 }
 
@@ -142,7 +217,7 @@ public class YonuService extends Service {
                     if (m != null && !m.isEmpty()) {
                         String txt = m.get(0).toLowerCase().trim();
                         boolean hasWake = hasWakeWord(txt);
-                        boolean inConversation = (System.currentTimeMillis() - lastInteractionTime) < 20000;
+                        boolean inConversation = (System.currentTimeMillis() - lastInteractionTime) < 25000;
 
                         if (!hasWake && !inConversation) {
                             h.postDelayed(() -> listen(), 800);
@@ -181,7 +256,7 @@ public class YonuService extends Service {
 
         h.post(() -> {
             try {
-                setupSpeechRecognizer();
+                if (sr == null) setupSpeechRecognizer();
                 Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
                 i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
                 i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ur-PK");
@@ -190,6 +265,7 @@ public class YonuService extends Service {
                 isListening = true;
             } catch (Exception e) {
                 isListening = false;
+                setupSpeechRecognizer();
                 h.postDelayed(this::listen, 1500);
             }
         });
@@ -197,7 +273,18 @@ public class YonuService extends Service {
     private void handleCommand(String g) {
         if (g.contains("so jao") || g.contains("khamosh ho jao") || g.contains("chup ho jao")) {
             manualSleep = true;
-            say("Theek hai Sahil, main khamosh ho raha hoon. Jab zaroorat ho toh app dobara shuru karke bula lena.");
+            updateMicColor(Color.DKGRAY, "💤");
+            say("Theek hai Sahil, main khamosh ho raha hoon.");
+            return;
+        }
+
+        if (g.contains("back") || g.contains("peeche") || g.contains("wapas")) {
+            if (YonuAcc.instance != null) {
+                YonuAcc.instance.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK);
+                say("Back kar diya hai.");
+            } else {
+                say("Sahil pehle Accessibility settings mein Yonu ko on karein.");
+            }
             return;
         }
 
@@ -365,8 +452,7 @@ public class YonuService extends Service {
                 JSONObject body = new JSONObject();
                 body.put("contents", contents);
 
-                String endpoint =" https://generativelanguage." + "googleapis.com" + "/v1beta/models/gemini-2.5-flash:generateContent?key=" + apiKey;
-                
+                String endpoint = "https://generativelanguage." + "googleapis.com" + "/v1beta/models/gemini-2.5-flash:generateContent?key=" + apiKey;
                 URL url = new URL(endpoint);
                 HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                 conn.setRequestMethod("POST");
@@ -444,8 +530,8 @@ public class YonuService extends Service {
     private void toggleTorch(boolean on) {
         try {
             CameraManager cm = (CameraManager) getSystemService(CAMERA_SERVICE);
-            String id = cm.getCameraIdList()[0];
-            cm.setTorchMode(id, on);
+            String[] ids = cm.getCameraIdList();
+            if (ids.length > 0) cm.setTorchMode(ids[0], on);
         } catch (Exception ignored) {}
     }
 
@@ -479,8 +565,7 @@ public class YonuService extends Service {
         h.removeCallbacksAndMessages(null);
         try {
             if (sr != null) {
-                sr.destroy();
-                sr = null;
+                sr.cancel();
             }
         } catch (Exception ignored) {}
 
@@ -492,13 +577,16 @@ public class YonuService extends Service {
                 isSpeaking = false;
                 listen();
             }
-        }, 5000);
+        }, 4000);
     }
 
     @Override
     public void onDestroy() {
         watchdogHandler.removeCallbacksAndMessages(null);
         if (batteryReceiver != null) unregisterReceiver(batteryReceiver);
+        if (wm != null && floatingMic != null) {
+            try { wm.removeView(floatingMic); } catch (Exception ignored) {}
+        }
         if (sr != null) sr.destroy();
         if (tts != null) tts.shutdown();
         super.onDestroy();
@@ -506,3 +594,4 @@ public class YonuService extends Service {
 
     @Override public IBinder onBind(Intent i) { return null; }
 }
+
