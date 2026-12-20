@@ -17,7 +17,6 @@ import java.net.*;
 import java.util.*;
 
 public class YonuService extends Service {
-    private static final String GEMINI_API_KEY = "YAHAN_APNI_KEY_PASTE_KAREIN";
     private SpeechRecognizer sr;
     private TextToSpeech tts;
     private Handler h = new Handler(Looper.getMainLooper());
@@ -44,16 +43,18 @@ public class YonuService extends Service {
                 if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
                     tts.setLanguage(Locale.US);
                 }
-                tts.setPitch(0.75f);
-                tts.setSpeechRate(0.92f);
+                tts.setPitch(1.0f);
+                tts.setSpeechRate(0.95f);
                 tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                     @Override public void onStart(String id) { isSpeaking = true; }
                     @Override public void onDone(String id) {
                         isSpeaking = false;
+                        h.removeCallbacksAndMessages(null);
                         h.postDelayed(() -> listen(), 300);
                     }
                     @Override public void onError(String id) {
                         isSpeaking = false;
+                        h.removeCallbacksAndMessages(null);
                         h.postDelayed(() -> listen(), 300);
                     }
                 });
@@ -191,7 +192,6 @@ public class YonuService extends Service {
             say("होम स्क्रीन पर आ गए साहिल। अब कौन सा ऐप खोलना है?");
             return;
         }
-
         // MACRO BRIDGE
         if (g.startsWith("macro") || g.contains("agent chalao")) {
             String macroName = g.replace("macro", "").replace("agent chalao", "").replace("chalao", "").trim();
@@ -225,6 +225,12 @@ public class YonuService extends Service {
     }
 
     private void askGemini(String userQuery) {
+        String apiKey = getSharedPreferences("yonu", MODE_PRIVATE).getString("key", "").trim();
+        if (apiKey.isEmpty()) {
+            say("साहिल पहले ऐप खोलकर अपनी एपीआई की सेव करो। कब सेव करोगे?");
+            return;
+        }
+
         if (!isInternetAvailable()) {
             say("साहिल अभी इंटरनेट बंद है, इसलिए गपशप और तहकीक नहीं हो सकती। मोबाइल के ऑफलाइन काम बताओ?");
             return;
@@ -254,7 +260,7 @@ public class YonuService extends Service {
                 JSONObject body = new JSONObject();
                 body.put("contents", contents);
 
-                String endpoint = "https://googleapis.com" + GEMINI_API_KEY;
+                String endpoint = "https://googleapis.com" + apiKey;
                 URL url = new URL(endpoint);
                 HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                 conn.setRequestMethod("POST");
@@ -328,6 +334,11 @@ public class YonuService extends Service {
         toast(m);
         Bundle params = new Bundle();
         tts.speak(m, TextToSpeech.QUEUE_FLUSH, params, "YONUID");
+        h.removeCallbacksAndMessages(null);
+        h.postDelayed(() -> {
+            isSpeaking = false;
+            listen();
+        }, 4500);
     }
 
     @Override public IBinder onBind(Intent i) { return null; }
