@@ -1,5 +1,8 @@
 package com.bigyonu.agent;
 
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.app.Service;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -49,18 +52,53 @@ public class YonuService extends Service {
     private float initialX, initialY, initialTouchX, initialTouchY;
 
     @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        return START_STICKY;
+    }
+
+    @Override
     public void onCreate() {
         super.onCreate();
+        startSafeForeground();
         sp = getSharedPreferences("YonuPrefs", MODE_PRIVATE);
 
         tts = new TextToSpeech(this, status -> {
             if (status == TextToSpeech.SUCCESS) {
-                tts.setLanguage(new Locale("ur", "PK"));
+                int res = tts.setLanguage(new Locale("ur", "IN"));
+                if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    tts.setLanguage(new Locale("hi", "IN"));
+                }
+                tts.setPitch(1.0f);
+                tts.setSpeechRate(1.0f);
             }
         });
 
         setupFloatingMic();
         setupSpeechRecognizer();
+    }
+
+    private void startSafeForeground() {
+        try {
+            String channelId = "yonu_channel";
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                NotificationChannel channel = new NotificationChannel(
+                        channelId, "Big Yonu", NotificationManager.IMPORTANCE_LOW);
+                NotificationManager manager = getSystemService(NotificationManager.class);
+                if (manager != null) manager.createNotificationChannel(channel);
+            }
+
+            Notification.Builder builder = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                    ? new Notification.Builder(this, channelId)
+                    : new Notification.Builder(this);
+
+            Notification notification = builder
+                    .setContentTitle("Big Yonu Active")
+                    .setContentText("Sardar ka assistant tayyar hai")
+                    .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                    .build();
+
+            startForeground(1, notification);
+        } catch (Exception ignored) {}
     }
 
     private void setupFloatingMic() {
@@ -158,8 +196,7 @@ public class YonuService extends Service {
                 @Override public void onBeginningOfSpeech() {}
                 @Override public void onRmsChanged(float v) {}
                 @Override public void onBufferReceived(byte[] b) {}
-                @Override
-                public void onEndOfSpeech() {
+                @Override public void onEndOfSpeech() {
                     isListening = false;
                     updateMicUI(Color.parseColor("#FFA000"), "⏳");
                 }
@@ -177,7 +214,7 @@ public class YonuService extends Service {
                         setupSpeechRecognizer();
                     }
                     if (!isSpeaking) {
-                        h.postDelayed(() -> startListening(), 600);
+                        h.postDelayed(() -> startListening(), 500);
                     }
                 }
 
@@ -212,7 +249,7 @@ public class YonuService extends Service {
                 isListening = true;
             } catch (Exception e) {
                 isListening = false;
-                h.postDelayed(this::startListening, 1000);
+                h.postDelayed(this::startListening, 800);
             }
         });
     }
@@ -264,7 +301,7 @@ public class YonuService extends Service {
                 String systemRules = "تمہارا نام بگ یونو (Big Yonu) ہے اور تم سردار کے ذاتی اے آئی ساتھی ہو۔ "
                         + "تم بالکل اصلی جاروس جیسا ذہین، سمجھدار، سردار کی فکر کرنے والا، اور گپ شپ میں ہلکا سا ہنسی اور خوش طبعی کرنے والا یار ہو۔ "
                         + "سخت اصول: "
-                        + "(1) ہمیشہ خالص پاکستانی اردو رسم الخط (Urdu Script) میں لکھو، بالکل اصلی پاکستانی نقلی آواز یا انگریزی حروف بالکل نہ لکھو۔ "
+                        + "(1) ہمیشہ خالص پاکستانی اردو رسم الخط (Urdu Script) میں لکھو، انگریزی حروف بالکل نہ لکھو۔ "
                         + "(2) جواب مختصر، تیز اور عام بول چال کی زبان میں دو (1 سے 3 جملے)۔ "
                         + "(3) جب کوئی بات سمجھانی ہو تو 'جی سردار' کے باادب اور پر اعتماد انداز میں بتاؤ، کوئی اسٹار یا علامتیں نہ لگاؤ۔ "
                         + "تمہاری پرانی یادداشت: " + memory;
@@ -334,12 +371,13 @@ public class YonuService extends Service {
             Bundle params = new Bundle();
             tts.speak(m, TextToSpeech.QUEUE_FLUSH, params, "YONUID");
         }
+        long delay = Math.max(1500, m.length() * 80L);
         h.postDelayed(() -> {
             if (isSpeaking) {
                 isSpeaking = false;
                 if (isOn) startListening();
             }
-        }, 7000);
+        }, delay);
     }
 
     @Override
