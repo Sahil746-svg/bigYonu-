@@ -36,6 +36,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.Locale;
+import java.util.Map;
 
 public class YonuService extends Service {
 
@@ -72,8 +73,8 @@ public class YonuService extends Service {
                 if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
                     tts.setLanguage(new Locale("hi", "IN"));
                 }
-                tts.setPitch(0.78f);
-                tts.setSpeechRate(1.35f);
+                tts.setPitch(0.88f);
+                tts.setSpeechRate(0.95f);
 
                 tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                     @Override
@@ -86,7 +87,7 @@ public class YonuService extends Service {
                     public void onDone(String utteranceId) {
                         isSpeaking = false;
                         if (isOn) {
-                            h.postDelayed(() -> startListening(), 300);
+                            h.postDelayed(() -> startListening(), 350);
                         }
                     }
 
@@ -94,7 +95,7 @@ public class YonuService extends Service {
                     public void onError(String utteranceId) {
                         isSpeaking = false;
                         if (isOn) {
-                            h.postDelayed(() -> startListening(), 300);
+                            h.postDelayed(() -> startListening(), 350);
                         }
                     }
                 });
@@ -251,7 +252,7 @@ public class YonuService extends Service {
                         setupSpeechRecognizer();
                     }
                     if (!isSpeaking) {
-                        h.postDelayed(() -> startListening(), 450);
+                        h.postDelayed(() -> startListening(), 500);
                     }
                 }
 
@@ -268,12 +269,13 @@ public class YonuService extends Service {
                         }
                     }
                     if (isOn && !isSpeaking) {
-                        h.postDelayed(() -> startListening(), 350);
+                        h.postDelayed(() -> startListening(), 400);
                     }
                 }
             });
         } catch (Exception ignored) {}
     }
+
     private void startListening() {
         if (!isOn || isSpeaking || isListening) return;
         h.post(() -> {
@@ -286,7 +288,7 @@ public class YonuService extends Service {
                 isListening = true;
             } catch (Exception e) {
                 isListening = false;
-                h.postDelayed(this::startListening, 700);
+                h.postDelayed(this::startListening, 800);
             }
         });
     }
@@ -296,6 +298,27 @@ public class YonuService extends Service {
             try { sr.cancel(); } catch (Exception ignored) {}
         }
         isListening = false;
+    }
+
+    private String findSavedApiKey() {
+        String[] prefNames = {"YonuPrefs", "Yonu", "BigYonu", "yonu", "prefs", getPackageName() + "_preferences"};
+        for (String name : prefNames) {
+            try {
+                SharedPreferences p = getSharedPreferences(name, MODE_PRIVATE);
+                Map<String, ?> all = p.getAll();
+                if (all != null) {
+                    for (Map.Entry<String, ?> entry : all.entrySet()) {
+                        if (entry.getValue() instanceof String) {
+                            String val = ((String) entry.getValue()).trim();
+                            if (val.length() > 25 && !entry.getKey().equals("long_memory")) {
+                                return val;
+                            }
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+        return "";
     }
 
     private void processSpeech(String text) {
@@ -328,7 +351,7 @@ public class YonuService extends Service {
     }
 
     private void askGemini(String prompt, String memory) {
-        String apiKey = sp.getString("key", "").trim();
+        String apiKey = findSavedApiKey();
         if (apiKey.isEmpty()) {
             say("سردار پہلے ایپ میں جیمنی کی محفوظ کریں۔");
             return;
@@ -337,11 +360,11 @@ public class YonuService extends Service {
         new Thread(() -> {
             try {
                 String systemRules = "تمہارا نام بگ یونو ہے اور تم سردار کے ذاتی اے آئی ساتھی ہو۔ "
-                        + "تم بالکل اصلی جاروس جیسا ذہین، سمجھدار، سردار کی فکر کرنے والا، اور گپ شپ میں ہلکا سا خوش طبعی کرنے والا یار ہو۔ "
+                        + "تم بالکل اصلی جاروس جیسا ذہین، ٹھہرا ہوا، باوقار، سردار کی فکر کرنے والا، اور گپ شپ میں ہلکا سا خوش طبعی کرنے والا یار ہو۔ "
                         + "سخت اصول: "
                         + "(1) ہمیشہ خالص پاکستانی اردو رسم الخط میں لکھو، انگریزی حروف بالکل نہ لکھو۔ "
-                        + "(2) جواب مختصر، تیز اور عام بول چال کی زبان میں دو (1 سے 3 جملے)۔ "
-                        + "(3) جب کوئی بات سمجھانی ہو تو 'جی سردار' کے باادب اور پر اعتماد انداز میں بتاؤ، کوئی اسٹار یا علامتیں نہ لگاؤ۔ "
+                        + "(2) جواب مختصر، ٹھہرے ہوئے اور باوقار انداز میں دو (1 سے 3 جملے)۔ "
+                        + "(3) جب کوئی بات سمجھانی ہو تو 'جی سردار' کے پر اعتماد انداز میں بتاؤ، کوئی اسٹار یا علامتیں نہ لگاؤ۔ "
                         + "تمہاری پرانی یادداشت: " + memory;
 
                 JSONObject textPart = new JSONObject();
@@ -409,7 +432,7 @@ public class YonuService extends Service {
             Bundle params = new Bundle();
             tts.speak(m, TextToSpeech.QUEUE_FLUSH, params, "YONUID");
         }
-        long fallbackDelay = Math.max(4000, m.length() * 110L);
+        long fallbackDelay = Math.max(4000, m.length() * 120L);
         h.postDelayed(() -> {
             if (isSpeaking) {
                 isSpeaking = false;
@@ -442,6 +465,5 @@ public class YonuService extends Service {
         return null;
     }
 }
-
 
 
