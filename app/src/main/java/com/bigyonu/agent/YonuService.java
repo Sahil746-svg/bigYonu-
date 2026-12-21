@@ -1,154 +1,122 @@
 package com.bigyonu.agent;
 
-import android.app.*;
-import android.content.*;
-import android.content.pm.*;
-import android.graphics.*;
+import android.app.Service;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.graphics.PixelFormat;
 import android.graphics.drawable.GradientDrawable;
-import android.os.*;
-import android.provider.Settings;
-import android.speech.*;
-import android.speech.tts.*;
-import android.view.*;
-import android.widget.*;
-import org.json.*;
-import java.io.*;
-import java.net.*;
-import java.util.*;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.speech.RecognitionListener;
+import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
+import android.speech.tts.TextToSpeech;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.TextView;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.Locale;
 
 public class YonuService extends Service {
-    private SpeechRecognizer sr;
-    private TextToSpeech tts;
-    private SharedPreferences sp;
-    private final Handler h = new Handler(Looper.getMainLooper());
-
-    private boolean isSpeaking = false;
-    private boolean isListening = false;
-    private boolean isOn = true;
 
     private WindowManager wm;
     private TextView floatingMic;
     private GradientDrawable micBg;
+    private SpeechRecognizer sr;
+    private TextToSpeech tts;
+    private Handler h = new Handler(Looper.getMainLooper());
+    private SharedPreferences sp;
+
+    private boolean isOn = false;
+    private boolean isSpeaking = false;
+    private boolean isListening = false;
+
+    private float initialX, initialY, initialTouchX, initialTouchY;
 
     @Override
     public void onCreate() {
         super.onCreate();
-        sp = getSharedPreferences("yonu", MODE_PRIVATE);
+        sp = getSharedPreferences("YonuPrefs", MODE_PRIVATE);
 
-        try {
-            if (Build.VERSION.SDK_INT >= 26) {
-                NotificationChannel ch = new NotificationChannel("y", "Big Yonu", NotificationManager.IMPORTANCE_LOW);
-                getSystemService(NotificationManager.class).createNotificationChannel(ch);
-            }
-            Notification notif = new Notification.Builder(this, "y")
-                    .setContentTitle("Big Yonu")
-                    .setContentText("جی سردار")
-                    .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-                    .build();
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(1, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
-            } else {
-                startForeground(1, notif);
-            }
-        } catch (Exception e) {
-            stopSelf();
-            return;
-        }
-
-        createFloatingMic();
-
-        tts = new TextToSpeech(this, s -> {
-            if (s == TextToSpeech.SUCCESS) {
-                int res = tts.setLanguage(new Locale("ur", "PK"));
-                if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    tts.setLanguage(new Locale("hi", "IN"));
-                }
-                tts.setPitch(0.82f);
-                tts.setSpeechRate(1.0f);
-                tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
-                    @Override public void onStart(String id) {
-                        isSpeaking = true;
-                        updateMicUI(Color.parseColor("#1E88E5"), "🗣️");
-                    }
-                    @Override public void onDone(String id) {
-                        isSpeaking = false;
-                        if (isOn) {
-                            h.postDelayed(() -> startListening(), 400);
-                        } else {
-                            updateMicUI(Color.parseColor("#B71C1C"), "🔴");
-                        }
-                    }
-                    @Override public void onError(String id) {
-                        isSpeaking = false;
-                        if (isOn) {
-                            h.postDelayed(() -> startListening(), 500);
-                        }
-                    }
-                });
-                setupSpeechRecognizer();
-                say("جی سردار");
+        tts = new TextToSpeech(this, status -> {
+            if (status == TextToSpeech.SUCCESS) {
+                tts.setLanguage(new Locale("ur", "PK"));
             }
         });
+
+        setupFloatingMic();
+        setupSpeechRecognizer();
     }
-    private void createFloatingMic() {
-        try {
-            if (!Settings.canDrawOverlays(this)) return;
-            wm = (WindowManager) getSystemService(WINDOW_SERVICE);
-            floatingMic = new TextView(this);
-            floatingMic.setText("🎙️");
-            floatingMic.setTextSize(18f);
-            floatingMic.setGravity(Gravity.CENTER);
-            floatingMic.setTextColor(Color.WHITE);
 
-            micBg = new GradientDrawable();
-            micBg.setShape(GradientDrawable.OVAL);
-            micBg.setColor(Color.parseColor("#00C853"));
-            micBg.setStroke(3, Color.WHITE);
-            floatingMic.setBackground(micBg);
+    private void setupFloatingMic() {
+        wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+        floatingMic = new TextView(this);
+        floatingMic.setText("🔴");
+        floatingMic.setTextSize(24);
+        floatingMic.setGravity(Gravity.CENTER);
+        floatingMic.setPadding(30, 30, 30, 30);
 
-            int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                    ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                    : WindowManager.LayoutParams.TYPE_PHONE;
+        micBg = new GradientDrawable();
+        micBg.setShape(GradientDrawable.OVAL);
+        micBg.setColor(Color.parseColor("#B71C1C"));
+        floatingMic.setBackground(micBg);
 
-            WindowManager.LayoutParams params = new WindowManager.LayoutParams(
-                    110, 110, type,
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-                    PixelFormat.TRANSLUCENT);
-            params.gravity = Gravity.TOP | Gravity.END;
-            params.x = 30;
-            params.y = 200;
+        int layoutFlag = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                : WindowManager.LayoutParams.TYPE_PHONE;
 
-            floatingMic.setOnTouchListener(new View.OnTouchListener() {
-                private int initialX, initialY;
-                private float initialTouchX, initialTouchY;
-                private long downTime;
+        WindowManager.LayoutParams params = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                layoutFlag,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                PixelFormat.TRANSLUCENT);
 
-                @Override
-                public boolean onTouch(View v, MotionEvent event) {
-                    switch (event.getAction()) {
-                        case MotionEvent.ACTION_DOWN:
-                            initialX = params.x;
-                            initialY = params.y;
-                            initialTouchX = event.getRawX();
-                            initialTouchY = event.getRawY();
-                            downTime = System.currentTimeMillis();
-                            return true;
-                        case MotionEvent.ACTION_MOVE:
-                            params.x = initialX - (int) (event.getRawX() - initialTouchX);
-                            params.y = initialY + (int) (event.getRawY() - initialTouchY);
-                            wm.updateViewLayout(floatingMic, params);
-                            return true;
-                        case MotionEvent.ACTION_UP:
-                            if (System.currentTimeMillis() - downTime < 220) {
-                                togglePower();
-                            }
-                            return true;
-                    }
-                    return false;
+        params.gravity = Gravity.TOP | Gravity.START;
+        params.x = 100;
+        params.y = 300;
+
+        floatingMic.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v, MotionEvent event) {
+                switch (event.getAction()) {
+                    case MotionEvent.ACTION_DOWN:
+                        initialX = params.x;
+                        initialY = params.y;
+                        initialTouchX = event.getRawX();
+                        initialTouchY = event.getRawY();
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        params.x = (int) (initialX + (event.getRawX() - initialTouchX));
+                        params.y = (int) (initialY + (event.getRawY() - initialTouchY));
+                        wm.updateViewLayout(floatingMic, params);
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                        if (Math.abs(event.getRawX() - initialTouchX) < 10 && Math.abs(event.getRawY() - initialTouchY) < 10) {
+                            togglePower();
+                        }
+                        return true;
                 }
-            });
+                return false;
+            }
+        });
 
+        try {
             wm.addView(floatingMic, params);
         } catch (Exception ignored) {}
     }
@@ -182,21 +150,24 @@ public class YonuService extends Service {
             }
             sr = SpeechRecognizer.createSpeechRecognizer(this);
             sr.setRecognitionListener(new RecognitionListener() {
-                @Override public void onReadyForSpeech(Bundle b) {
+                @Override
+                public void onReadyForSpeech(Bundle b) {
                     isListening = true;
                     updateMicUI(Color.parseColor("#00C853"), "🎙️");
                 }
                 @Override public void onBeginningOfSpeech() {}
                 @Override public void onRmsChanged(float v) {}
                 @Override public void onBufferReceived(byte[] b) {}
-                @Override public void onEndOfSpeech() {
+                @Override
+                public void onEndOfSpeech() {
                     isListening = false;
                     updateMicUI(Color.parseColor("#FFA000"), "⏳");
                 }
                 @Override public void onPartialResults(Bundle b) {}
                 @Override public void onEvent(int i, Bundle b) {}
 
-                @Override public void onError(int e) {
+                @Override
+                public void onError(int e) {
                     isListening = false;
                     if (!isOn) {
                         updateMicUI(Color.parseColor("#B71C1C"), "🔴");
@@ -210,7 +181,8 @@ public class YonuService extends Service {
                     }
                 }
 
-                @Override public void onResults(Bundle r) {
+                @Override
+                public void onResults(Bundle r) {
                     isListening = false;
                     ArrayList<String> m = r.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                     if (m != null && !m.isEmpty()) {
@@ -250,7 +222,9 @@ public class YonuService extends Service {
             try { sr.cancel(); } catch (Exception ignored) {}
         }
         isListening = false;
-    }    private void processSpeech(String text) {
+    }
+
+    private void processSpeech(String text) {
         String lower = text.toLowerCase();
 
         String memory = sp.getString("long_memory", "");
@@ -261,7 +235,7 @@ public class YonuService extends Service {
         }
 
         String screenInfo = "";
-        if (lower.contains("screen") || lower.contains("parh") || lower.contains("padho") || lower.contains("dekho") || lower.contains("likha") || text.contains("اسکرین") || text.contains("پڑھو") || text.contains("دیکھو")) {
+        if (lower.contains("screen") || lower.contains("parh") || lower.contains("padho") || lower.contains("dekho") || text.contains("اسکرین")) {
             if (YonuAcc.instance != null) {
                 String s = YonuAcc.instance.readScreen();
                 if (!s.isEmpty()) {
@@ -270,7 +244,7 @@ public class YonuService extends Service {
                     screenInfo = "\n[اسکرین خالی ہے]";
                 }
             } else {
-                say("سردار، اسکرین پڑھنے کے لیے پہلے ایپ سے تین نمبر بٹن آن کریں۔");
+                say("سردار اسکرین پڑھنے کے لیے پہلے ایپ سے تین نمبر بٹن آن کریں۔");
                 return;
             }
         }
@@ -281,18 +255,18 @@ public class YonuService extends Service {
     private void askGemini(String prompt, String memory) {
         String apiKey = sp.getString("key", "").trim();
         if (apiKey.isEmpty()) {
-            say("سردار، پہلے ایپ میں جیمنی اے پی آئی کی محفوظ کریں۔");
+            say("سردار پہلے ایپ میں جیمنی اے پی آئی کی محفوظ کریں۔");
             return;
         }
 
         new Thread(() -> {
             try {
-                String systemRules = "تمہارا نام بگ یونو (نک نیم یونو) ہے اور تم سردار کے ذاتی اے آئی ساتھی ہو۔ "
-                        + "تمہارا کردار بالکل اصلی جاروس جیسا باادب، سمجھدار، سردار کی فکر کرنے والا، اور گپ شپ میں ہلکا سا ہنسنے اور خوش طبعی کرنے والا ہے۔ "
+                String systemRules = "تمہارا نام بگ یونو (Big Yonu) ہے اور تم سردار کے ذاتی اے آئی ساتھی ہو۔ "
+                        + "تم بالکل اصلی جاروس جیسا ذہین، سمجھدار، سردار کی فکر کرنے والا، اور گپ شپ میں ہلکا سا ہنسی اور خوش طبعی کرنے والا یار ہو۔ "
                         + "سخت اصول: "
-                        + "1) ہمیشہ خالص پاکستانی اردو رسم الخط (Urdu Script) میں جواب دو، رومن یا انگریزی حروف بالکل نہ لکھو تاکہ آواز بالکل اصلی پاکستانی نکلے۔ "
-                        + "2) سلام نہیں کرنا۔ جواب مختصر، تیز اور عام بول چال کی زبان میں دو (1 سے 3 جملے)۔ "
-                        + "3) جب کوئی بات سمجھانی ہو تو 'جی سردار' کے باادب اور پر اعتماد انداز میں بتاؤ۔ کوئی اسٹار یا علامتیں نہ لگاؤ۔ "
+                        + "(1) ہمیشہ خالص پاکستانی اردو رسم الخط (Urdu Script) میں لکھو، بالکل اصلی پاکستانی نقلی آواز یا انگریزی حروف بالکل نہ لکھو۔ "
+                        + "(2) جواب مختصر، تیز اور عام بول چال کی زبان میں دو (1 سے 3 جملے)۔ "
+                        + "(3) جب کوئی بات سمجھانی ہو تو 'جی سردار' کے باادب اور پر اعتماد انداز میں بتاؤ، کوئی اسٹار یا علامتیں نہ لگاؤ۔ "
                         + "تمہاری پرانی یادداشت: " + memory;
 
                 JSONObject textPart = new JSONObject();
@@ -311,7 +285,7 @@ public class YonuService extends Service {
                 body.put("contents", contents);
 
                 String host = "generativelanguage." + "googleapis.com";
-                String path = "/v1beta/models/gemini-2.5-flash:generateContent?key=";
+                String path = "/v1beta/models/gemini-3.5-flash-lite:generateContent?key=";
                 URL url = new URL("https://" + host + path + apiKey);
 
                 HttpURLConnection conn = (HttpURLConnection) url.openConnection();
@@ -344,10 +318,10 @@ public class YonuService extends Service {
 
                     h.post(() -> say(reply));
                 } else {
-                    h.post(() -> say("سردار، اے پی آئی کی چیک کریں، کوڈ " + code + " آ رہا ہے۔"));
+                    h.post(() -> say("سردار اے پی آئی کی چیک کریں، کوڈ " + code + " آ رہا ہے۔"));
                 }
             } catch (Exception e) {
-                h.post(() -> say("سردار، انٹرنیٹ سے رابطہ نہیں ہو پا رہا۔"));
+                h.post(() -> say("سردار انٹرنیٹ سے رابطہ نہیں ہو پا رہا۔"));
             }
         }).start();
     }
