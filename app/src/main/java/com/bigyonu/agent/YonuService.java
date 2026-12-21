@@ -9,6 +9,7 @@ import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.GradientDrawable;
+import android.media.AudioManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -45,6 +46,7 @@ public class YonuService extends Service {
     private GradientDrawable micBg;
     private SpeechRecognizer sr;
     private TextToSpeech tts;
+    private AudioManager audioManager;
     private PowerManager.WakeLock wakeLock;
     private Handler h = new Handler(Looper.getMainLooper());
     private SharedPreferences sp;
@@ -66,15 +68,16 @@ public class YonuService extends Service {
         startSafeForeground();
         acquireSafeWakeLock();
         sp = getSharedPreferences("YonuPrefs", MODE_PRIVATE);
+        audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
 
         tts = new TextToSpeech(this, status -> {
             if (status == TextToSpeech.SUCCESS) {
-                int res = tts.setLanguage(new Locale("ur", "PK"));
+                int res = tts.setLanguage(new Locale("ur", "IN"));
                 if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    tts.setLanguage(new Locale("hi", "IN"));
+                    tts.setLanguage(new Locale("ur", "PK"));
                 }
-                tts.setPitch(0.88f);
-                tts.setSpeechRate(0.95f);
+                tts.setPitch(1.0f);
+                tts.setSpeechRate(1.05f);
 
                 tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                     @Override
@@ -104,6 +107,15 @@ public class YonuService extends Service {
 
         setupFloatingMic();
         setupSpeechRecognizer();
+    }
+    private void muteBeep(boolean mute) {
+        try {
+            if (audioManager != null) {
+                int action = mute ? AudioManager.ADJUST_MUTE : AudioManager.ADJUST_UNMUTE;
+                audioManager.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, action, 0);
+                audioManager.adjustStreamVolume(AudioManager.STREAM_SYSTEM, action, 0);
+            }
+        } catch (Exception ignored) {}
     }
 
     private void acquireSafeWakeLock() {
@@ -200,12 +212,14 @@ public class YonuService extends Service {
     private void togglePower() {
         isOn = !isOn;
         if (isOn) {
+            muteBeep(true);
             updateMicUI(Color.parseColor("#00C853"), "🎙️");
             say("جی سردار");
         } else {
             if (tts != null) tts.stop();
             isSpeaking = false;
             stopListening();
+            muteBeep(false);
             updateMicUI(Color.parseColor("#B71C1C"), "🔴");
         }
     }
@@ -252,7 +266,7 @@ public class YonuService extends Service {
                         setupSpeechRecognizer();
                     }
                     if (!isSpeaking) {
-                        h.postDelayed(() -> startListening(), 500);
+                        h.postDelayed(() -> startListening(), 600);
                     }
                 }
 
@@ -275,11 +289,11 @@ public class YonuService extends Service {
             });
         } catch (Exception ignored) {}
     }
-
     private void startListening() {
         if (!isOn || isSpeaking || isListening) return;
         h.post(() -> {
             try {
+                muteBeep(true);
                 if (sr == null) setupSpeechRecognizer();
                 Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
                 i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
@@ -348,9 +362,7 @@ public class YonuService extends Service {
         }
 
         askGemini(text + screenInfo, memory);
-    }
-
-    private void askGemini(String prompt, String memory) {
+    }    private void askGemini(String prompt, String memory) {
         String apiKey = findSavedApiKey();
         if (apiKey.isEmpty()) {
             say("سردار پہلے ایپ میں جیمنی کی محفوظ کریں۔");
@@ -389,8 +401,8 @@ public class YonuService extends Service {
                 HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                 conn.setRequestMethod("POST");
                 conn.setRequestProperty("Content-Type", "application/json");
-                conn.setConnectTimeout(8000);
-                conn.setReadTimeout(10000);
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(12000);
                 conn.setDoOutput(true);
 
                 OutputStream os = conn.getOutputStream();
@@ -415,11 +427,15 @@ public class YonuService extends Service {
                             .replace("*", "").replace("#", "").trim();
 
                     h.post(() -> say(reply));
+                } else if (code == 429) {
+                    h.post(() -> say("سردار تھوڑا انتظار کریں، ابھی زیادہ باتیں ہو گئی ہیں۔"));
+                } else if (code == 400 || code == 403) {
+                    h.post(() -> say("سردار آپ کی جیمنی کی میں کوئی مسئلہ ہے، دوبارہ چیک کریں۔"));
                 } else {
-                    h.post(() -> say("سردار جیمنی کی چیک کریں، کوڈ " + code + " آ رہا ہے۔"));
+                    h.post(() -> say("سردار سرور ابھی مصروف ہے، دوبارہ بولیں۔"));
                 }
             } catch (Exception e) {
-                h.post(() -> say("سردار انٹرنیٹ سے رابطہ نہیں ہو پا رہا۔"));
+                h.post(() -> say("سردار انٹرنیٹ سست ہے، دوبارہ بولیں۔"));
             }
         }).start();
     }
@@ -444,6 +460,7 @@ public class YonuService extends Service {
     @Override
     public void onDestroy() {
         isOn = false;
+        muteBeep(false);
         h.removeCallbacksAndMessages(null);
         try {
             if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
@@ -465,5 +482,4 @@ public class YonuService extends Service {
         return null;
     }
 }
-
 
