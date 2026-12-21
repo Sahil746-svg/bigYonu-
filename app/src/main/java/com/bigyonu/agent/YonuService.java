@@ -14,10 +14,12 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -42,6 +44,7 @@ public class YonuService extends Service {
     private GradientDrawable micBg;
     private SpeechRecognizer sr;
     private TextToSpeech tts;
+    private PowerManager.WakeLock wakeLock;
     private Handler h = new Handler(Looper.getMainLooper());
     private SharedPreferences sp;
 
@@ -60,21 +63,56 @@ public class YonuService extends Service {
     public void onCreate() {
         super.onCreate();
         startSafeForeground();
+        acquireSafeWakeLock();
         sp = getSharedPreferences("YonuPrefs", MODE_PRIVATE);
 
         tts = new TextToSpeech(this, status -> {
             if (status == TextToSpeech.SUCCESS) {
-                int res = tts.setLanguage(new Locale("ur", "IN"));
+                int res = tts.setLanguage(new Locale("ur", "PK"));
                 if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
                     tts.setLanguage(new Locale("hi", "IN"));
                 }
-                tts.setPitch(1.0f);
-                tts.setSpeechRate(1.0f);
+                tts.setPitch(0.78f);
+                tts.setSpeechRate(1.35f);
+
+                tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                    @Override
+                    public void onStart(String utteranceId) {
+                        isSpeaking = true;
+                        h.post(() -> stopListening());
+                    }
+
+                    @Override
+                    public void onDone(String utteranceId) {
+                        isSpeaking = false;
+                        if (isOn) {
+                            h.postDelayed(() -> startListening(), 300);
+                        }
+                    }
+
+                    @Override
+                    public void onError(String utteranceId) {
+                        isSpeaking = false;
+                        if (isOn) {
+                            h.postDelayed(() -> startListening(), 300);
+                        }
+                    }
+                });
             }
         });
 
         setupFloatingMic();
         setupSpeechRecognizer();
+    }
+
+    private void acquireSafeWakeLock() {
+        try {
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            if (pm != null) {
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "BigYonu::MicLock");
+                wakeLock.acquire();
+            }
+        } catch (Exception ignored) {}
     }
 
     private void startSafeForeground() {
@@ -158,7 +196,6 @@ public class YonuService extends Service {
             wm.addView(floatingMic, params);
         } catch (Exception ignored) {}
     }
-
     private void togglePower() {
         isOn = !isOn;
         if (isOn) {
@@ -214,13 +251,14 @@ public class YonuService extends Service {
                         setupSpeechRecognizer();
                     }
                     if (!isSpeaking) {
-                        h.postDelayed(() -> startListening(), 500);
+                        h.postDelayed(() -> startListening(), 450);
                     }
                 }
 
                 @Override
                 public void onResults(Bundle r) {
                     isListening = false;
+                    if (isSpeaking) return;
                     ArrayList<String> m = r.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                     if (m != null && !m.isEmpty()) {
                         String userSaid = m.get(0).trim();
@@ -230,13 +268,12 @@ public class YonuService extends Service {
                         }
                     }
                     if (isOn && !isSpeaking) {
-                        h.postDelayed(() -> startListening(), 400);
+                        h.postDelayed(() -> startListening(), 350);
                     }
                 }
             });
         } catch (Exception ignored) {}
     }
-
     private void startListening() {
         if (!isOn || isSpeaking || isListening) return;
         h.post(() -> {
@@ -249,7 +286,7 @@ public class YonuService extends Service {
                 isListening = true;
             } catch (Exception e) {
                 isListening = false;
-                h.postDelayed(this::startListening, 800);
+                h.postDelayed(this::startListening, 700);
             }
         });
     }
@@ -267,7 +304,7 @@ public class YonuService extends Service {
         String memory = sp.getString("long_memory", "");
         if (lower.contains("yaad rakh") || lower.contains("save") || text.contains("یاد رکھ")) {
             memory = memory + " | " + text;
-            if (memory.length() > 1500) memory = memory.substring(memory.length() - 1500);
+            if (memory.length() > 1000) memory = memory.substring(memory.length() - 1000);
             sp.edit().putString("long_memory", memory).apply();
         }
 
@@ -276,6 +313,7 @@ public class YonuService extends Service {
             if (YonuAcc.instance != null) {
                 String s = YonuAcc.instance.readScreen();
                 if (!s.isEmpty()) {
+                    if (s.length() > 2500) s = s.substring(0, 2500);
                     screenInfo = "\n[اسکرین پر یہ لکھا ہے: " + s + "]";
                 } else {
                     screenInfo = "\n[اسکرین خالی ہے]";
@@ -292,16 +330,16 @@ public class YonuService extends Service {
     private void askGemini(String prompt, String memory) {
         String apiKey = sp.getString("key", "").trim();
         if (apiKey.isEmpty()) {
-            say("سردار پہلے ایپ میں جیمنی اے پی آئی کی محفوظ کریں۔");
+            say("سردار پہلے ایپ میں جیمنی کی محفوظ کریں۔");
             return;
         }
 
         new Thread(() -> {
             try {
-                String systemRules = "تمہارا نام بگ یونو (Big Yonu) ہے اور تم سردار کے ذاتی اے آئی ساتھی ہو۔ "
-                        + "تم بالکل اصلی جاروس جیسا ذہین، سمجھدار، سردار کی فکر کرنے والا، اور گپ شپ میں ہلکا سا ہنسی اور خوش طبعی کرنے والا یار ہو۔ "
+                String systemRules = "تمہارا نام بگ یونو ہے اور تم سردار کے ذاتی اے آئی ساتھی ہو۔ "
+                        + "تم بالکل اصلی جاروس جیسا ذہین، سمجھدار، سردار کی فکر کرنے والا، اور گپ شپ میں ہلکا سا خوش طبعی کرنے والا یار ہو۔ "
                         + "سخت اصول: "
-                        + "(1) ہمیشہ خالص پاکستانی اردو رسم الخط (Urdu Script) میں لکھو، انگریزی حروف بالکل نہ لکھو۔ "
+                        + "(1) ہمیشہ خالص پاکستانی اردو رسم الخط میں لکھو، انگریزی حروف بالکل نہ لکھو۔ "
                         + "(2) جواب مختصر، تیز اور عام بول چال کی زبان میں دو (1 سے 3 جملے)۔ "
                         + "(3) جب کوئی بات سمجھانی ہو تو 'جی سردار' کے باادب اور پر اعتماد انداز میں بتاؤ، کوئی اسٹار یا علامتیں نہ لگاؤ۔ "
                         + "تمہاری پرانی یادداشت: " + memory;
@@ -328,8 +366,8 @@ public class YonuService extends Service {
                 HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                 conn.setRequestMethod("POST");
                 conn.setRequestProperty("Content-Type", "application/json");
-                conn.setConnectTimeout(10000);
-                conn.setReadTimeout(12000);
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(10000);
                 conn.setDoOutput(true);
 
                 OutputStream os = conn.getOutputStream();
@@ -355,7 +393,7 @@ public class YonuService extends Service {
 
                     h.post(() -> say(reply));
                 } else {
-                    h.post(() -> say("سردار اے پی آئی کی چیک کریں، کوڈ " + code + " آ رہا ہے۔"));
+                    h.post(() -> say("سردار جیمنی کی چیک کریں، کوڈ " + code + " آ رہا ہے۔"));
                 }
             } catch (Exception e) {
                 h.post(() -> say("سردار انٹرنیٹ سے رابطہ نہیں ہو پا رہا۔"));
@@ -371,19 +409,22 @@ public class YonuService extends Service {
             Bundle params = new Bundle();
             tts.speak(m, TextToSpeech.QUEUE_FLUSH, params, "YONUID");
         }
-        long delay = Math.max(1500, m.length() * 80L);
+        long fallbackDelay = Math.max(4000, m.length() * 110L);
         h.postDelayed(() -> {
             if (isSpeaking) {
                 isSpeaking = false;
                 if (isOn) startListening();
             }
-        }, delay);
+        }, fallbackDelay);
     }
 
     @Override
     public void onDestroy() {
         isOn = false;
         h.removeCallbacksAndMessages(null);
+        try {
+            if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+        } catch (Exception ignored) {}
         if (wm != null && floatingMic != null) {
             try { wm.removeView(floatingMic); } catch (Exception ignored) {}
         }
@@ -401,4 +442,6 @@ public class YonuService extends Service {
         return null;
     }
 }
+
+
 
