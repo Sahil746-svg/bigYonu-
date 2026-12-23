@@ -151,8 +151,7 @@ public class YonuService extends Service {
 
             startForeground(1, notification);
         } catch (Exception ignored) {}
-    }
-    private void setupFloatingMic() {
+    }    private void setupFloatingMic() {
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         floatingMic = new TextView(this);
         floatingMic.setText("🎙️");
@@ -449,7 +448,7 @@ public class YonuService extends Service {
     }
     private String callGeminiRaw(String apiKey, String textData) throws Exception {
         JSONObject body = new JSONObject();
-        body.put("model", "gemini-4-hydrogen");
+        body.put("model", "gemini-2.5-flash-lite");
         body.put("input", textData);
 
         String host = "generativelanguage." + "googleapis.com";
@@ -535,3 +534,4 @@ public class YonuService extends Service {
         return null;
     }
 }
+
