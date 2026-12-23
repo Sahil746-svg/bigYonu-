@@ -40,7 +40,6 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.Locale;
-import java.util.Map;
 
 public class YonuService extends Service {
 
@@ -318,23 +317,11 @@ public class YonuService extends Service {
         isListening = false;
     }
     private String findSavedApiKey() {
-        String[] prefNames = {"YonuPrefs", "Yonu", "BigYonu", "yonu", "prefs", getPackageName() + "_preferences"};
-        for (String name : prefNames) {
-            try {
-                SharedPreferences p = getSharedPreferences(name, MODE_PRIVATE);
-                Map<String, ?> all = p.getAll();
-                if (all != null) {
-                    for (Map.Entry<String, ?> entry : all.entrySet()) {
-                        if (entry.getValue() instanceof String) {
-                            String val = ((String) entry.getValue()).trim();
-                            if (val.startsWith("AQ.")) {
-                                return val;
-                            }
-                        }
-                    }
-                }
-            } catch (Exception ignored) {}
-        }
+        try {
+            SharedPreferences p = getSharedPreferences("yonu", MODE_PRIVATE);
+            String k = p.getString("key", "").trim();
+            if (!k.isEmpty()) return k;
+        } catch (Exception ignored) {}
         return "";
     }
 
@@ -459,24 +446,14 @@ public class YonuService extends Service {
                 h.post(() -> say("سردار، رابطے میں ایرر آیا ہے: " + e.getMessage()));
             }
         }).start();
-    }    private String callGeminiRaw(String apiKey, String textData) throws Exception {
-        JSONObject textPart = new JSONObject();
-        textPart.put("text", textData);
-
-        JSONArray parts = new JSONArray();
-        parts.put(textPart);
-
-        JSONObject content = new JSONObject();
-        content.put("parts", parts);
-
-        JSONArray contents = new JSONArray();
-        contents.put(content);
-
+    }
+    private String callGeminiRaw(String apiKey, String textData) throws Exception {
         JSONObject body = new JSONObject();
-        body.put("contents", contents);
+        body.put("model", "gemini-4-hydrogen");
+        body.put("input", textData);
 
         String host = "generativelanguage." + "googleapis.com";
-        String path = "/v1beta/models/gemini-2.5-flash:generateContent";
+        String path = "/v1beta/interactions";
         URL url = new URL("https://" + host + path);
 
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
@@ -500,12 +477,16 @@ public class YonuService extends Service {
             br.close();
 
             JSONObject response = new JSONObject(sb.toString());
-            return response.getJSONArray("candidates")
-                    .getJSONObject(0)
-                    .getJSONObject("content")
-                    .getJSONArray("parts")
-                    .getJSONObject(0)
-                    .getString("text");
+            if (response.has("outputs")) {
+                JSONArray outputs = response.getJSONArray("outputs");
+                for (int i = outputs.length() - 1; i >= 0; i--) {
+                    JSONObject item = outputs.getJSONObject(i);
+                    if (item.has("text")) {
+                        return item.getString("text");
+                    }
+                }
+            }
+            return response.toString();
         } else {
             throw new Exception("کوڈ " + code);
         }
@@ -554,4 +535,3 @@ public class YonuService extends Service {
         return null;
     }
 }
-
