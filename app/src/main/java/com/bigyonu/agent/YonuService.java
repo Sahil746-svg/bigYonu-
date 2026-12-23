@@ -95,12 +95,12 @@ public class YonuService extends Service {
                     @Override
                     public void onDone(String utteranceId) {
                         isSpeaking = false;
-                        if (isOn) h.postDelayed(() -> startListening(), 350);
+                        if (isOn) h.postDelayed(() -> startListening(), 1500);
                     }
                     @Override
                     public void onError(String utteranceId) {
                         isSpeaking = false;
-                        if (isOn) h.postDelayed(() -> startListening(), 350);
+                        if (isOn) h.postDelayed(() -> startListening(), 1500);
                     }
                 });
             }
@@ -116,6 +116,7 @@ public class YonuService extends Service {
                 int action = mute ? AudioManager.ADJUST_MUTE : AudioManager.ADJUST_UNMUTE;
                 audioManager.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, action, 0);
                 audioManager.adjustStreamVolume(AudioManager.STREAM_SYSTEM, action, 0);
+                audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, action, 0);
             }
         } catch (Exception ignored) {}
     }
@@ -210,7 +211,7 @@ public class YonuService extends Service {
     private void togglePower() {
         isOn = !isOn;
         if (isOn) {
-            muteBeep(true);
+            muteBeep(false);
             updateMicUI(Color.parseColor("#00C853"), "🎙️");
             say("جی سردار، یونُو حاضر ہے");
         } else {
@@ -257,6 +258,7 @@ public class YonuService extends Service {
                 @Override
                 public void onError(int e) {
                     isListening = false;
+                    muteBeep(false);
                     if (!isOn) {
                         updateMicUI(Color.parseColor("#B71C1C"), "🎙️");
                         return;
@@ -265,24 +267,25 @@ public class YonuService extends Service {
                         setupSpeechRecognizer();
                     }
                     if (!isSpeaking) {
-                        h.postDelayed(() -> startListening(), 600);
+                        h.postDelayed(() -> startListening(), 1500);
                     }
                 }
 
                 @Override
                 public void onResults(Bundle r) {
                     isListening = false;
+                    muteBeep(false);
                     if (isSpeaking) return;
                     ArrayList<String> m = r.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                     if (m != null && !m.isEmpty()) {
                         String userSaid = m.get(0).trim();
-                        if (!userSaid.isEmpty()) {
+                        if (userSaid.length() > 1) {
                             processSpeech(userSaid);
                             return;
                         }
                     }
                     if (isOn && !isSpeaking) {
-                        h.postDelayed(() -> startListening(), 400);
+                        h.postDelayed(() -> startListening(), 1200);
                     }
                 }
             });
@@ -300,9 +303,11 @@ public class YonuService extends Service {
                 i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ur-PK");
                 sr.startListening(i);
                 isListening = true;
+                h.postDelayed(() -> muteBeep(false), 600);
             } catch (Exception e) {
                 isListening = false;
-                h.postDelayed(this::startListening, 800);
+                muteBeep(false);
+                h.postDelayed(this::startListening, 1500);
             }
         });
     }
@@ -509,6 +514,7 @@ public class YonuService extends Service {
 
     private void say(String m) {
         isSpeaking = true;
+        muteBeep(false);
         stopListening();
         h.removeCallbacksAndMessages(null);
         if (tts != null) {
