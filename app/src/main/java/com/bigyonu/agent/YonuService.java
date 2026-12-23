@@ -25,12 +25,15 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.webkit.WebView;
 import android.widget.TextView;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileWriter;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
@@ -50,18 +53,19 @@ public class YonuService extends Service {
     private PowerManager.WakeLock wakeLock;
     private Handler h = new Handler(Looper.getMainLooper());
     private SharedPreferences sp;
+    private WebView skillEngine;
 
     private boolean isOn = false;
     private boolean isSpeaking = false;
     private boolean isListening = false;
 
     private float initialX, initialY, initialTouchX, initialTouchY;
+    private String recentChat = "";
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         return START_STICKY;
     }
-
     @Override
     public void onCreate() {
         super.onCreate();
@@ -69,6 +73,9 @@ public class YonuService extends Service {
         acquireSafeWakeLock();
         sp = getSharedPreferences("YonuPrefs", MODE_PRIVATE);
         audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
+
+        skillEngine = new WebView(this);
+        skillEngine.getSettings().setJavaScriptEnabled(true);
 
         tts = new TextToSpeech(this, status -> {
             if (status == TextToSpeech.SUCCESS) {
@@ -85,21 +92,15 @@ public class YonuService extends Service {
                         isSpeaking = true;
                         h.post(() -> stopListening());
                     }
-
                     @Override
                     public void onDone(String utteranceId) {
                         isSpeaking = false;
-                        if (isOn) {
-                            h.postDelayed(() -> startListening(), 350);
-                        }
+                        if (isOn) h.postDelayed(() -> startListening(), 350);
                     }
-
                     @Override
                     public void onError(String utteranceId) {
                         isSpeaking = false;
-                        if (isOn) {
-                            h.postDelayed(() -> startListening(), 350);
-                        }
+                        if (isOn) h.postDelayed(() -> startListening(), 350);
                     }
                 });
             }
@@ -108,6 +109,7 @@ public class YonuService extends Service {
         setupFloatingMic();
         setupSpeechRecognizer();
     }
+
     private void muteBeep(boolean mute) {
         try {
             if (audioManager != null) {
@@ -137,25 +139,23 @@ public class YonuService extends Service {
                 NotificationManager manager = getSystemService(NotificationManager.class);
                 if (manager != null) manager.createNotificationChannel(channel);
             }
-
             Notification.Builder builder = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
                     ? new Notification.Builder(this, channelId)
                     : new Notification.Builder(this);
 
             Notification notification = builder
-                    .setContentTitle("Big Yonu Active")
-                    .setContentText("Sardar ka assistant tayyar hai")
+                    .setContentTitle("Big Yonu Mastermind")
+                    .setContentText("Sardar ka Mastermind partner tayyar hai")
                     .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                     .build();
 
             startForeground(1, notification);
         } catch (Exception ignored) {}
     }
-
     private void setupFloatingMic() {
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         floatingMic = new TextView(this);
-        floatingMic.setText("🔴");
+        floatingMic.setText("🎙️");
         floatingMic.setTextSize(24);
         floatingMic.setGravity(Gravity.CENTER);
         floatingMic.setPadding(30, 30, 30, 30);
@@ -180,47 +180,45 @@ public class YonuService extends Service {
         params.x = 100;
         params.y = 300;
 
-        floatingMic.setOnTouchListener(new View.OnTouchListener() {
-            @Override
-            public boolean onTouch(View v, MotionEvent event) {
-                switch (event.getAction()) {
-                    case MotionEvent.ACTION_DOWN:
-                        initialX = params.x;
-                        initialY = params.y;
-                        initialTouchX = event.getRawX();
-                        initialTouchY = event.getRawY();
-                        return true;
-                    case MotionEvent.ACTION_MOVE:
-                        params.x = (int) (initialX + (event.getRawX() - initialTouchX));
-                        params.y = (int) (initialY + (event.getRawY() - initialTouchY));
-                        wm.updateViewLayout(floatingMic, params);
-                        return true;
-                    case MotionEvent.ACTION_UP:
-                        if (Math.abs(event.getRawX() - initialTouchX) < 10 && Math.abs(event.getRawY() - initialTouchY) < 10) {
-                            togglePower();
-                        }
-                        return true;
-                }
-                return false;
+        floatingMic.setOnTouchListener((v, event) -> {
+            switch (event.getAction()) {
+                case MotionEvent.ACTION_DOWN:
+                    initialX = params.x;
+                    initialY = params.y;
+                    initialTouchX = event.getRawX();
+                    initialTouchY = event.getRawY();
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    params.x = (int) (initialX + (event.getRawX() - initialTouchX));
+                    params.y = (int) (initialY + (event.getRawY() - initialTouchY));
+                    wm.updateViewLayout(floatingMic, params);
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    if (Math.abs(event.getRawX() - initialTouchX) < 10 && Math.abs(event.getRawY() - initialTouchY) < 10) {
+                        togglePower();
+                    }
+                    return true;
             }
+            return false;
         });
 
         try {
             wm.addView(floatingMic, params);
         } catch (Exception ignored) {}
     }
+
     private void togglePower() {
         isOn = !isOn;
         if (isOn) {
             muteBeep(true);
             updateMicUI(Color.parseColor("#00C853"), "🎙️");
-            say("جی سردار");
+            say("جی سردار، یونُو حاضر ہے");
         } else {
             if (tts != null) tts.stop();
             isSpeaking = false;
             stopListening();
             muteBeep(false);
-            updateMicUI(Color.parseColor("#B71C1C"), "🔴");
+            updateMicUI(Color.parseColor("#B71C1C"), "🎙️");
         }
     }
 
@@ -248,7 +246,8 @@ public class YonuService extends Service {
                 @Override public void onBeginningOfSpeech() {}
                 @Override public void onRmsChanged(float v) {}
                 @Override public void onBufferReceived(byte[] b) {}
-                @Override public void onEndOfSpeech() {
+                @Override
+                public void onEndOfSpeech() {
                     isListening = false;
                     updateMicUI(Color.parseColor("#FFA000"), "⏳");
                 }
@@ -259,7 +258,7 @@ public class YonuService extends Service {
                 public void onError(int e) {
                     isListening = false;
                     if (!isOn) {
-                        updateMicUI(Color.parseColor("#B71C1C"), "🔴");
+                        updateMicUI(Color.parseColor("#B71C1C"), "🎙️");
                         return;
                     }
                     if (e == SpeechRecognizer.ERROR_CLIENT || e == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
@@ -289,6 +288,7 @@ public class YonuService extends Service {
             });
         } catch (Exception ignored) {}
     }
+
     private void startListening() {
         if (!isOn || isSpeaking || isListening) return;
         h.post(() -> {
@@ -313,7 +313,6 @@ public class YonuService extends Service {
         }
         isListening = false;
     }
-
     private String findSavedApiKey() {
         String[] prefNames = {"YonuPrefs", "Yonu", "BigYonu", "yonu", "prefs", getPackageName() + "_preferences"};
         for (String name : prefNames) {
@@ -335,13 +334,41 @@ public class YonuService extends Service {
         return "";
     }
 
+    private File getSkillsDir() {
+        File dir = new File(getFilesDir(), "yonu_skills");
+        if (!dir.exists()) dir.mkdirs();
+        return dir;
+    }
+
+    private String getSavedSkillsList() {
+        File[] files = getSkillsDir().listFiles();
+        if (files == null || files.length == 0) return "کوئی نئی اسکل محفوظ نہیں";
+        StringBuilder sb = new StringBuilder();
+        for (File f : files) {
+            sb.append(f.getName().replace(".js", "")).append(", ");
+        }
+        return sb.toString();
+    }
+
     private void processSpeech(String text) {
         String lower = text.toLowerCase();
+
+        if (lower.contains("list skill") || lower.contains("kitni skill") || lower.contains("کون سی اسکل")) {
+            say("سردار، آپ کے فولڈر میں یہ اسکلز موجود ہیں: " + getSavedSkillsList());
+            return;
+        }
+
+        if ((lower.contains("yonu") || lower.contains("yunu") || text.contains("یونُو") || text.contains("یونو"))
+                && (lower.contains("feature add") || lower.contains("skill add") || lower.contains("اپنے اندر") || lower.contains("نیا فیچر"))) {
+            say("ٹھیک ہے سردار، میں ابھی جیمنائی سے اس فیچر کا کوڈ لکھوا کر اپنے فولڈر میں محفوظ کرتا ہوں");
+            createNewSkill(text);
+            return;
+        }
 
         String memory = sp.getString("long_memory", "");
         if (lower.contains("yaad rakh") || lower.contains("save") || text.contains("یاد رکھ")) {
             memory = memory + " | " + text;
-            if (memory.length() > 1000) memory = memory.substring(memory.length() - 1000);
+            if (memory.length() > 1500) memory = memory.substring(memory.length() - 1500);
             sp.edit().putString("long_memory", memory).apply();
         }
 
@@ -350,94 +377,134 @@ public class YonuService extends Service {
             if (YonuAcc.instance != null) {
                 String s = YonuAcc.instance.readScreen();
                 if (!s.isEmpty()) {
-                    if (s.length() > 2500) s = s.substring(0, 2500);
-                    screenInfo = "\n[اسکرین پر یہ لکھا ہے: " + s + "]";
+                    screenInfo = "\n[سامنے والی اسکرین کا متن: " + s + "]";
                 } else {
-                    screenInfo = "\n[اسکرین خالی ہے]";
+                    screenInfo = "\n[اسکرین پر کوئی متن نظر نہیں آ رہا]";
                 }
             } else {
-                say("سردار اسکرین پڑھنے کے لیے پہلے ایپ سے تین نمبر بٹن آن کریں۔");
+                say("سردار، اسکرین پڑھنے کے لیے پہلے ایپ سے Accessibility آن کریں۔");
                 return;
             }
         }
 
-        askGemini(text + screenInfo, memory);
-    }    private void askGemini(String prompt, String memory) {
+        askGeminiMastermind(text, screenInfo, memory);
+    }
+
+    private void createNewSkill(String userRequest) {
         String apiKey = findSavedApiKey();
         if (apiKey.isEmpty()) {
-            say("سردار پہلے ایپ میں جیمنی کی محفوظ کریں۔");
+            say("سردار، پہلے ایپ میں جیمنائی کی محفوظ کریں۔");
             return;
         }
 
         new Thread(() -> {
             try {
-                String systemRules = "تمہارا نام بگ یونو ہے اور تم سردار کے ذاتی اے آئی ساتھی ہو۔ "
-                        + "تم بالکل اصلی جاروس جیسا ذہین، ٹھہرا ہوا، باوقار، سردار کی فکر کرنے والا، اور گپ شپ میں ہلکا سا خوش طبعی کرنے والا یار ہو۔ "
-                        + "سخت اصول: "
-                        + "(1) ہمیشہ خالص پاکستانی اردو رسم الخط میں لکھو، انگریزی حروف بالکل نہ لکھو۔ "
-                        + "(2) جواب مختصر، ٹھہرے ہوئے اور باوقار انداز میں دو (1 سے 3 جملے)۔ "
-                        + "(3) جب کوئی بات سمجھانی ہو تو 'جی سردار' کے پر اعتماد انداز میں بتاؤ، کوئی اسٹار یا علامتیں نہ لگاؤ۔ "
-                        + "تمہاری پرانی یادداشت: " + memory;
+                String codePrompt = "User wants to add this feature to BigYonu: '" + userRequest + "'. " +
+                        "Write a clean, standalone JavaScript function named runSkill(input) that performs this logic and returns a short Urdu string response. " +
+                        "Output ONLY raw JavaScript code without markdown backticks or explanation.";
 
-                JSONObject textPart = new JSONObject();
-                textPart.put("text", systemRules + "\n\nسردار: " + prompt);
+                String jsCode = callGeminiRaw(apiKey, codePrompt);
+                jsCode = jsCode.replace("```javascript", "").replace("```js", "").replace("```", "").trim();
 
-                JSONArray parts = new JSONArray();
-                parts.put(textPart);
+                String fileName = "skill_" + (System.currentTimeMillis() % 10000) + ".js";
+                File skillFile = new File(getSkillsDir(), fileName);
+                FileWriter writer = new FileWriter(skillFile);
+                writer.write(jsCode);
+                writer.close();
 
-                JSONObject content = new JSONObject();
-                content.put("parts", parts);
-
-                JSONArray contents = new JSONArray();
-                contents.put(content);
-
-                JSONObject body = new JSONObject();
-                body.put("contents", contents);
-
-                String host = "generativelanguage." + "googleapis.com";
-                String path = "/v1beta/models/gemini-3.5-flash-lite:generateContent?key=";
-                URL url = new URL("https://" + host + path + apiKey);
-
-                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-                conn.setRequestMethod("POST");
-                conn.setRequestProperty("Content-Type", "application/json");
-                conn.setConnectTimeout(10000);
-                conn.setReadTimeout(12000);
-                conn.setDoOutput(true);
-
-                OutputStream os = conn.getOutputStream();
-                os.write(body.toString().getBytes("UTF-8"));
-                os.close();
-
-                int code = conn.getResponseCode();
-                if (code == 200) {
-                    BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), "UTF-8"));
-                    StringBuilder sb = new StringBuilder();
-                    String line;
-                    while ((line = br.readLine()) != null) sb.append(line);
-                    br.close();
-
-                    JSONObject response = new JSONObject(sb.toString());
-                    String reply = response.getJSONArray("candidates")
-                            .getJSONObject(0)
-                            .getJSONObject("content")
-                            .getJSONArray("parts")
-                            .getJSONObject(0)
-                            .getString("text")
-                            .replace("*", "").replace("#", "").trim();
-
-                    h.post(() -> say(reply));
-                } else if (code == 429) {
-                    h.post(() -> say("سردار تھوڑا انتظار کریں، ابھی زیادہ باتیں ہو گئی ہیں۔"));
-                } else if (code == 400 || code == 403) {
-                    h.post(() -> say("سردار آپ کی جیمنی کی میں کوئی مسئلہ ہے، دوبارہ چیک کریں۔"));
-                } else {
-                    h.post(() -> say("سردار سرور ابھی مصروف ہے، دوبارہ بولیں۔"));
-                }
+                String finalCode = jsCode;
+                h.post(() -> {
+                    skillEngine.evaluateJavascript(finalCode, null);
+                    say("سردار، نیا فیچر بن گیا ہے اور " + fileName + " کے نام سے فولڈر میں محفوظ کر کے اپ ڈیٹ کر دیا ہے۔ اب آپ اسے استعمال کر سکتے ہیں۔");
+                });
             } catch (Exception e) {
-                h.post(() -> say("سردار انٹرنیٹ سست ہے، دوبارہ بولیں۔"));
+                h.post(() -> say("سردار، نیا فیچر بناتے وقت انٹرنیٹ میں مسئلہ آیا، دوبارہ بولیں۔"));
             }
         }).start();
+    }
+
+    private void askGeminiMastermind(String prompt, String screenInfo, String memory) {
+        String apiKey = findSavedApiKey();
+        if (apiKey.isEmpty()) {
+            say("سردار، پہلے ایپ میں جیمنائی کی محفوظ کریں۔");
+            return;
+        }
+
+        new Thread(() -> {
+            try {
+                String systemRules =
+                        "تمہارا نام 'بگ یونُو' (Big Yonu) ہے اور تم سردار کے ذاتی، انتہائی ذہین ماسٹر مائنڈ پارٹنر ہو۔\n" +
+                        "تمہارا اندازِ گفتگو:\n" +
+                        "1. تم صرف ایک سطر کا روبوٹک جواب نہیں دیتے بلکہ سردار کی بات کا اصل مقصد اور گہرائی سمجھتے ہو۔\n" +
+                        "2. اگر بات ادھوری ہو یا پلان بنانا ہو تو سردار کے ساتھ مل کر ڈسکس کرو، صحیح اندازہ لگاؤ اور اگلا بہترین قدم تجویز کرو۔\n" +
+                        "3. ہمیشہ خالص پاکستانی اردو رسم الخط میں لکھو (انگریزی حروف بالکل نہ لکھو اور نہ ہی کوئی اسٹار * یا علامت # لگاؤ)۔\n" +
+                        "4. جواب بامقصد، سمجھدارانہ اور مختصر رکھو (3 سے 5 جملے) تاکہ سننے میں مزہ آئے اور وقت ضائع نہ ہو۔\n" +
+                        "5. سردار کی پرانی یادداشت: " + memory + "\n" +
+                        "6. محفوظ اسکلز: " + getSavedSkillsList() + "\n" +
+                        "7. حالیہ گفتگو: " + recentChat;
+
+                String fullPrompt = systemRules + "\n\nسردار نے کہا: " + prompt + screenInfo;
+                String reply = callGeminiRaw(apiKey, fullPrompt)
+                        .replace("*", "").replace("#", "").trim();
+
+                recentChat = "سردار: " + prompt + " | یونُو: " + reply;
+                if (recentChat.length() > 800) recentChat = recentChat.substring(recentChat.length() - 800);
+
+                h.post(() -> say(reply));
+            } catch (Exception e) {
+                h.post(() -> say("سردار، ابھی رابطہ سست ہے، دوبارہ بولیں۔"));
+            }
+        }).start();
+    }
+    private String callGeminiRaw(String apiKey, String textData) throws Exception {
+        JSONObject textPart = new JSONObject();
+        textPart.put("text", textData);
+
+        JSONArray parts = new JSONArray();
+        parts.put(textPart);
+
+        JSONObject content = new JSONObject();
+        content.put("parts", parts);
+
+        JSONArray contents = new JSONArray();
+        contents.put(content);
+
+        JSONObject body = new JSONObject();
+        body.put("contents", contents);
+
+        String host = "generativelanguage." + "googleapis.com";
+        String path = "/v1beta/models/gemini-2.5-flash-lite:generateContent?key=";
+        URL url = new URL("https://" + host + path + apiKey);
+
+        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+        conn.setRequestMethod("POST");
+        conn.setRequestProperty("Content-Type", "application/json");
+        conn.setConnectTimeout(12000);
+        conn.setReadTimeout(15000);
+        conn.setDoOutput(true);
+
+        OutputStream os = conn.getOutputStream();
+        os.write(body.toString().getBytes("UTF-8"));
+        os.close();
+
+        int code = conn.getResponseCode();
+        if (code == 200) {
+            BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), "UTF-8"));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = br.readLine()) != null) sb.append(line);
+            br.close();
+
+            JSONObject response = new JSONObject(sb.toString());
+            return response.getJSONArray("candidates")
+                    .getJSONObject(0)
+                    .getJSONObject("content")
+                    .getJSONArray("parts")
+                    .getJSONObject(0)
+                    .getString("text");
+        } else {
+            throw new Exception("HTTP " + code);
+        }
     }
 
     private void say(String m) {
@@ -478,8 +545,7 @@ public class YonuService extends Service {
     }
 
     @Override
-    public IBinder onBind(Intent i) {
+    public IBinder onBind(Intent intent) {
         return null;
     }
 }
-
