@@ -328,7 +328,7 @@ public class YonuService extends Service {
                     for (Map.Entry<String, ?> entry : all.entrySet()) {
                         if (entry.getValue() instanceof String) {
                             String val = ((String) entry.getValue()).trim();
-                            if (val.length() > 25 && !entry.getKey().equals("long_memory")) {
+                            if (val.startsWith("AQ.") || val.startsWith("AIza")) {
                                 return val;
                             }
                         }
@@ -423,7 +423,7 @@ public class YonuService extends Service {
                     say("سردار، نیا فیچر بن گیا ہے اور " + fileName + " کے نام سے فولڈر میں محفوظ کر کے اپ ڈیٹ کر دیا ہے۔ اب آپ اسے استعمال کر سکتے ہیں۔");
                 });
             } catch (Exception e) {
-                h.post(() -> say("سردار، نیا فیچر بناتے وقت انٹرنیٹ میں مسئلہ آیا، دوبارہ بولیں۔"));
+                h.post(() -> say("سردار، نیا فیچر بناتے وقت ایرر آیا: " + e.getMessage()));
             }
         }).start();
     }
@@ -457,7 +457,7 @@ public class YonuService extends Service {
 
                 h.post(() -> say(reply));
             } catch (Exception e) {
-                h.post(() -> say("سردار، ابھی رابطہ سست ہے، دوبارہ بولیں۔"));
+                h.post(() -> say("سردار، رابطے میں ایرر آیا ہے: " + e.getMessage()));
             }
         }).start();
     }
@@ -477,10 +477,18 @@ public class YonuService extends Service {
         JSONObject body = new JSONObject();
         body.put("contents", contents);
 
-        String host = "generativelanguage." + "googleapis.com";
-        String path = "/v1beta/models/gemini-2.5-flash-lite:generateContent?key=";
-        URL url = new URL("https://" + host + path + apiKey);
+        String fullUrl;
+        if (apiKey.startsWith("AQ.")) {
+            String host = "aiplatform." + "googleapis.com";
+            String path = "/v1/publishers/google/models/gemini-2.5-flash-lite:generateContent?key=";
+            fullUrl = "https://" + host + path + apiKey;
+        } else {
+            String host = "generativelanguage." + "googleapis.com";
+            String path = "/v1beta/models/gemini-2.5-flash-lite:generateContent?key=";
+            fullUrl = "https://" + host + path + apiKey;
+        }
 
+        URL url = new URL(fullUrl);
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
         conn.setRequestMethod("POST");
         conn.setRequestProperty("Content-Type", "application/json");
@@ -508,7 +516,7 @@ public class YonuService extends Service {
                     .getJSONObject(0)
                     .getString("text");
         } else {
-            throw new Exception("HTTP " + code);
+            throw new Exception("کوڈ " + code);
         }
     }
 
