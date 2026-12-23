@@ -66,6 +66,7 @@ public class YonuService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         return START_STICKY;
     }
+
     @Override
     public void onCreate() {
         super.onCreate();
@@ -153,6 +154,7 @@ public class YonuService extends Service {
             startForeground(1, notification);
         } catch (Exception ignored) {}
     }
+
     private void setupFloatingMic() {
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         floatingMic = new TextView(this);
@@ -318,6 +320,7 @@ public class YonuService extends Service {
         }
         isListening = false;
     }
+
     private String findSavedApiKey() {
         String[] prefNames = {"YonuPrefs", "Yonu", "BigYonu", "yonu", "prefs", getPackageName() + "_preferences"};
         for (String name : prefNames) {
@@ -460,7 +463,8 @@ public class YonuService extends Service {
                 h.post(() -> say("سردار، رابطے میں ایرر آیا ہے: " + e.getMessage()));
             }
         }).start();
-    }    private String callGeminiRaw(String apiKey, String textData) throws Exception {
+    }
+    private String callGeminiRaw(String apiKey, String textData) throws Exception {
         JSONObject textPart = new JSONObject();
         textPart.put("text", textData);
 
@@ -476,22 +480,13 @@ public class YonuService extends Service {
         JSONObject body = new JSONObject();
         body.put("contents", contents);
 
-        String fullUrl;
-        if (apiKey.startsWith("AQ.")) {
-            String host = "aiplatform." + "googleapis.com";
-            String path = "/v1/publishers/google/models/gemini-2.5-flash:generateContent";
-            fullUrl = "https://" + host + path;
-        } else {
-            String host = "generativelanguage." + "googleapis.com";
-            String path = "/v1beta/models/gemini-2.5-flash:generateContent";
-            fullUrl = "https://" + host + path;
-        }
+        String host = "generativelanguage." + "googleapis.com";
+        String path = "/v1beta/models/gemini-2.5-flash-lite:generateContent?key=";
+        URL url = new URL("https://" + host + path + apiKey);
 
-        URL url = new URL(fullUrl);
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
         conn.setRequestMethod("POST");
         conn.setRequestProperty("Content-Type", "application/json");
-        conn.setRequestProperty("x-goog-api-key", apiKey);
         conn.setConnectTimeout(12000);
         conn.setReadTimeout(15000);
         conn.setDoOutput(true);
@@ -563,4 +558,5 @@ public class YonuService extends Service {
         return null;
     }
 }
+
 
