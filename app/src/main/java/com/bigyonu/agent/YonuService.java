@@ -66,7 +66,6 @@ public class YonuService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         return START_STICKY;
     }
-
     @Override
     public void onCreate() {
         super.onCreate();
@@ -154,7 +153,6 @@ public class YonuService extends Service {
             startForeground(1, notification);
         } catch (Exception ignored) {}
     }
-
     private void setupFloatingMic() {
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         floatingMic = new TextView(this);
@@ -249,8 +247,7 @@ public class YonuService extends Service {
                 @Override public void onBeginningOfSpeech() {}
                 @Override public void onRmsChanged(float v) {}
                 @Override public void onBufferReceived(byte[] b) {}
-                @Override
-                public void onEndOfSpeech() {
+                @Override public void onEndOfSpeech() {
                     isListening = false;
                     updateMicUI(Color.parseColor("#FFA000"), "⏳");
                 }
@@ -320,7 +317,6 @@ public class YonuService extends Service {
         }
         isListening = false;
     }
-
     private String findSavedApiKey() {
         String[] prefNames = {"YonuPrefs", "Yonu", "BigYonu", "yonu", "prefs", getPackageName() + "_preferences"};
         for (String name : prefNames) {
@@ -331,7 +327,7 @@ public class YonuService extends Service {
                     for (Map.Entry<String, ?> entry : all.entrySet()) {
                         if (entry.getValue() instanceof String) {
                             String val = ((String) entry.getValue()).trim();
-                            if (val.startsWith("AQ.") || val.startsWith("AIza")) {
+                            if (val.startsWith("AQ.")) {
                                 return val;
                             }
                         }
@@ -463,8 +459,7 @@ public class YonuService extends Service {
                 h.post(() -> say("سردار، رابطے میں ایرر آیا ہے: " + e.getMessage()));
             }
         }).start();
-    }
-    private String callGeminiRaw(String apiKey, String textData) throws Exception {
+    }    private String callGeminiRaw(String apiKey, String textData) throws Exception {
         JSONObject textPart = new JSONObject();
         textPart.put("text", textData);
 
@@ -481,12 +476,13 @@ public class YonuService extends Service {
         body.put("contents", contents);
 
         String host = "generativelanguage." + "googleapis.com";
-        String path = "/v1beta/models/gemini-2.5-flash-lite:generateContent?key=";
-        URL url = new URL("https://" + host + path + apiKey);
+        String path = "/v1beta/models/gemini-2.5-flash:generateContent";
+        URL url = new URL("https://" + host + path);
 
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
         conn.setRequestMethod("POST");
         conn.setRequestProperty("Content-Type", "application/json");
+        conn.setRequestProperty("x-goog-api-key", apiKey);
         conn.setConnectTimeout(12000);
         conn.setReadTimeout(15000);
         conn.setDoOutput(true);
@@ -558,5 +554,4 @@ public class YonuService extends Service {
         return null;
     }
 }
-
 
