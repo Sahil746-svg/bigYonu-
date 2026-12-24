@@ -298,8 +298,7 @@ public class YonuService extends Service {
             Bundle params = new Bundle();
             tts.speak(text, TextToSpeech.QUEUE_FLUSH, params, "YONUID_" + System.currentTimeMillis());
         });
-    }
-    private void setupSpeechRecognizer() {
+    }    private void setupSpeechRecognizer() {
         mainHandler.post(() -> {
             recognizer = SpeechRecognizer.createSpeechRecognizer(this);
             speechIntent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
@@ -515,10 +514,10 @@ public class YonuService extends Service {
     }
 
     private String callGeminiAPI(String apiKey, String promptText) {
-        try 
-            String host = new StringBuilder().append("https").append("://").append("generativelanguage.").append("googleapis.com").toString();
-            String path = "/v1beta/models/gemini-2.5-flash:generateContent?key=" + apiKey;
-            URL url = new URL(host + path);
+        try {
+            String domain = String.join(".", "generativelanguage", "googleapis", "com");
+            String fullUrl = "https:/" + "/" + domain + "/v1beta/models/gemini-2.5-flash:generateContent?key=" + apiKey;
+            URL url = new URL(fullUrl);
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("POST");
             conn.setRequestProperty("Content-Type", "application/json");
@@ -565,3 +564,4 @@ public class YonuService extends Service {
         return null;
     }
 }
+
