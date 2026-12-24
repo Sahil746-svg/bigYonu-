@@ -680,7 +680,7 @@ public class YonuService extends Service {
         JSONObject body = new JSONObject().put("contents", new JSONArray().put(content));
 
         String domain = String.join(".", "generativelanguage", "googleapis", "com");
-        String fullUrl = "https://" + domain + "/v1beta/models/gemini-2.5-flash-lite:generateContent?key=" + apiKey;
+        String fullUrl = "https://" + domain + "/v1beta/models/gemini-2.5-flash:generateContent?key=" + apiKey;
         URL url = new URL(fullUrl);
 
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
