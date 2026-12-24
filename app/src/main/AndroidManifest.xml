@@ -1,16 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://android.com"
-    xmlns:tools="http://android.com"
     package="com.bigyonu.agent">
 
-    <!-- Core Permissions for Big Yoonu -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.CALL_PHONE" />
@@ -35,7 +32,6 @@
         android:theme="@style/Theme.AppCompat.DayNight.NoActionBar"
         android:usesCleartextTraffic="true">
 
-        <!-- Main Control & Fingerprint Lock Screen -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -46,18 +42,12 @@
             </intent-filter>
         </activity>
 
-        <!-- Floating Jerry & Multitasking Orbs Service -->
         <service
             android:name=".YonuService"
             android:enabled="true"
             android:exported="false"
-            android:foregroundServiceType="microphone|specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Floating AI Assistant and Multitasking Controller" />
-        </service>
+            android:foregroundServiceType="microphone" />
 
-        <!-- Universal Mobile Autopilot (Accessibility Service) -->
         <service
             android:name=".YonuAcc"
             android:enabled="true"
@@ -71,17 +61,6 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/acc" />
         </service>
-
-        <!-- FileProvider for Installing Generated Apps & Opening Web/Software Files -->
-        <provider
-            android:name="androidx.core.content.FileProvider"
-            android:authorities="${applicationId}.provider"
-            android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data
-                android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/file_paths" />
-        </provider>
 
     </application>
 </manifest>
