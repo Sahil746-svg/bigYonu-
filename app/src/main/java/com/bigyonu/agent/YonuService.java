@@ -47,6 +47,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -85,7 +86,8 @@ public class YonuService extends Service {
 
     private String pendingActionType = "";
     private String pendingActionTarget = "";
-    private File pendingTargetFile = null;    @Override
+    private File pendingTargetFile = null;
+    @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         return START_STICKY;
     }
@@ -169,8 +171,7 @@ public class YonuService extends Service {
 
             startForeground(1, notification);
         } catch (Exception ignored) {}
-    }
-    private void setupFloatingUI() {
+    }    private void setupFloatingUI() {
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         int layoutFlag = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
                 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -258,8 +259,7 @@ public class YonuService extends Service {
         orbsParams.x = 18;
         orbsParams.y = 240;
         try { wm.addView(orbsContainer, orbsParams); } catch (Exception ignored) {}
-    }
-    private void showLiveStep(String stepText) {
+    }    private void showLiveStep(String stepText) {
         h.post(() -> {
             if (liveActionBanner != null) {
                 liveActionBanner.setText("⚡ " + stepText);
@@ -565,6 +565,7 @@ public class YonuService extends Service {
                     fiveHandsPool.execute(() -> executeWorkerHandBuild(handNum, title, spec, globe, apiKey));
                 }
             }
+
             JSONArray mobActions = obj.optJSONArray("mobile_actions");
             if (mobActions != null && mobActions.length() > 0 && YonuAcc.instance != null) {
                 int handNum = handCounter.incrementAndGet();
@@ -680,38 +681,91 @@ public class YonuService extends Service {
         JSONObject body = new JSONObject().put("contents", new JSONArray().put(content));
 
         String domain = String.join(".", "generativelanguage", "googleapis", "com");
-        String fullUrl = "https://" + domain + "/v1beta/models/gemini-2.5-flash:generateContent?key=" + apiKey;
-        URL url = new URL(fullUrl);
 
-        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-        conn.setRequestMethod("POST");
-        conn.setRequestProperty("Content-Type", "application/json");
-        conn.setConnectTimeout(15000);
-        conn.setReadTimeout(25000);
-        conn.setDoOutput(true);
+        List<String> modelsToTry = new ArrayList<>();
+        modelsToTry.add("gemini-3.5-flash-lite");
+        modelsToTry.add("gemini-3.8-flash");
+        modelsToTry.add("gemini-4-hydrogen");
+        modelsToTry.add("gemini-4-neon");
 
-        try (OutputStream os = conn.getOutputStream()) {
-            os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+        int lastCode = 404;
+
+        for (String modelName : modelsToTry) {
+            String res = sendPostToModel(domain, modelName, apiKey, body);
+            if (res != null) return res;
         }
 
-        int code = conn.getResponseCode();
-        if (code == 200) {
-            BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
-            StringBuilder sb = new StringBuilder();
-            String line;
-            while ((line = br.readLine()) != null) sb.append(line);
-            br.close();
+        // Agar upar wale models na milein to aapki API key ke live active models khud dhoond kar chalayega:
+        try {
+            URL listUrl = new URL("https://" + domain + "/v1beta/models?key=" + apiKey);
+            HttpURLConnection listConn = (HttpURLConnection) listUrl.openConnection();
+            listConn.setRequestMethod("GET");
+            listConn.setConnectTimeout(10000);
+            listConn.setReadTimeout(10000);
 
-            JSONObject respJson = new JSONObject(sb.toString());
-            return respJson.getJSONArray("candidates")
-                    .getJSONObject(0)
-                    .getJSONObject("content")
-                    .getJSONArray("parts")
-                    .getJSONObject(0)
-                    .getString("text");
-        } else {
-            throw new Exception("Code " + code);
-        }
+            if (listConn.getResponseCode() == 200) {
+                BufferedReader br = new BufferedReader(new InputStreamReader(listConn.getInputStream(), StandardCharsets.UTF_8));
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = br.readLine()) != null) sb.append(line);
+                br.close();
+
+                JSONArray liveModels = new JSONObject(sb.toString()).optJSONArray("models");
+                if (liveModels != null) {
+                    for (int i = 0; i < liveModels.length(); i++) {
+                        JSONObject m = liveModels.getJSONObject(i);
+                        String supported = m.optJSONArray("supportedGenerationMethods") != null
+                                ? m.getJSONArray("supportedGenerationMethods").toString() : "";
+                        if (supported.contains("generateContent")) {
+                            String rawName = m.optString("name", "").replace("models/", "");
+                            if (!rawName.isEmpty()) {
+                                String res = sendPostToModel(domain, rawName, apiKey, body);
+                                if (res != null) return res;
+                            }
+                        }
+                    }
+                }
+            } else {
+                lastCode = listConn.getResponseCode();
+            }
+        } catch (Exception ignored) {}
+
+        throw new Exception("Code " + lastCode);
+    }
+
+    private String sendPostToModel(String domain, String modelName, String apiKey, JSONObject body) {
+        try {
+            String fullUrl = "https://" + domain + "/v1beta/models/" + modelName + ":generateContent?key=" + apiKey;
+            URL url = new URL(fullUrl);
+
+            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("POST");
+            conn.setRequestProperty("Content-Type", "application/json");
+            conn.setConnectTimeout(12000);
+            conn.setReadTimeout(20000);
+            conn.setDoOutput(true);
+
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            }
+
+            if (conn.getResponseCode() == 200) {
+                BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = br.readLine()) != null) sb.append(line);
+                br.close();
+
+                JSONObject respJson = new JSONObject(sb.toString());
+                return respJson.getJSONArray("candidates")
+                        .getJSONObject(0)
+                        .getJSONObject("content")
+                        .getJSONArray("parts")
+                        .getJSONObject(0)
+                        .getString("text");
+            }
+        } catch (Exception ignored) {}
+        return null;
     }
 
     private void say(String m) {
