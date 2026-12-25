@@ -901,9 +901,7 @@ public class YonuService extends Service {
         } catch (Exception e) {
             say("Boss, file Downloads folder mein save ho gayi hai: " + file.getName());
         }
-    }
-
-    private String callGeminiAPI(String apiKey, String promptText) throws Exception {
+    }    private String callGeminiAPI(String apiKey, String promptText) throws Exception {
         return callGeminiAPI(apiKey, promptText, false);
     }
 
@@ -923,71 +921,92 @@ public class YonuService extends Service {
                 .put("generationConfig", genConfig);
 
         String host = String.join(".", "generativelanguage", "googleapis", "com");
-        String[][] routes = {
-                {"v1beta", LOCKED_GEMINI_MODEL},
-                {"v1", LOCKED_GEMINI_MODEL},
-                {"v1beta", "gemini-2.5-flash-lite-preview-06-17"}
-        };
+        ArrayList<String> modelsToTry = new ArrayList<>();
+        modelsToTry.add(LOCKED_GEMINI_MODEL);
+        modelsToTry.add("gemini-2.5-flash");
+        modelsToTry.add("gemini-2.0-flash");
+
         int lastCode = 404;
         String lastMsg = "";
 
-        for (String[] route : routes) {
-            String ver = route[0];
-            String modelName = route[1];
-            for (int attempt = 1; attempt <= 2; attempt++) {
-                String endpoint = "https://" + host + "/" + ver + "/models/" + modelName + ":generateContent?key=" + cleanKey;
-                HttpURLConnection conn = (HttpURLConnection) new URL(endpoint).openConnection();
-                conn.setRequestMethod("POST");
-                conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-                conn.setConnectTimeout(10000);
-                conn.setReadTimeout(25000);
-                conn.setDoOutput(true);
+        for (int idx = 0; idx < modelsToTry.size(); idx++) {
+            String modelName = modelsToTry.get(idx);
+            String endpoint = "https://" + host + "/v1beta/models/" + modelName + ":generateContent?key=" + cleanKey;
+            HttpURLConnection conn = (HttpURLConnection) new URL(endpoint).openConnection();
+            conn.setRequestMethod("POST");
+            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(25000);
+            conn.setDoOutput(true);
 
-                try (OutputStream os = conn.getOutputStream()) {
-                    os.write(body.toString().getBytes(StandardCharsets.UTF_8));
-                }
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            }
 
-                lastCode = conn.getResponseCode();
-                if (lastCode == 200) {
-                    BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
-                    StringBuilder sb = new StringBuilder();
-                    String line;
-                    while ((line = br.readLine()) != null) sb.append(line);
-                    br.close();
+            lastCode = conn.getResponseCode();
+            if (lastCode == 200) {
+                BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = br.readLine()) != null) sb.append(line);
+                br.close();
 
-                    JSONObject respJson = new JSONObject(sb.toString());
-                    return respJson.getJSONArray("candidates")
-                            .getJSONObject(0)
-                            .getJSONObject("content")
-                            .getJSONArray("parts")
-                            .getJSONObject(0)
-                            .getString("text");
-                }
+                JSONObject respJson = new JSONObject(sb.toString());
+                return respJson.getJSONArray("candidates")
+                        .getJSONObject(0)
+                        .getJSONObject("content")
+                        .getJSONArray("parts")
+                        .getJSONObject(0)
+                        .getString("text");
+            }
 
-                try {
-                    InputStream errStream = conn.getErrorStream();
-                    if (errStream != null) {
-                        BufferedReader ebr = new BufferedReader(new InputStreamReader(errStream, StandardCharsets.UTF_8));
-                        StringBuilder esb = new StringBuilder();
-                        String eline;
-                        while ((eline = ebr.readLine()) != null) esb.append(eline);
-                        ebr.close();
-                        JSONObject errObj = new JSONObject(esb.toString());
-                        JSONObject errDetail = errObj.optJSONObject("error");
-                        if (errDetail != null) {
-                            lastMsg = errDetail.optString("message", "");
-                        }
+            try {
+                InputStream errStream = conn.getErrorStream();
+                if (errStream != null) {
+                    BufferedReader ebr = new BufferedReader(new InputStreamReader(errStream, StandardCharsets.UTF_8));
+                    StringBuilder esb = new StringBuilder();
+                    String eline;
+                    while ((eline = ebr.readLine()) != null) esb.append(eline);
+                    ebr.close();
+                    JSONObject errObj = new JSONObject(esb.toString());
+                    JSONObject errDetail = errObj.optJSONObject("error");
+                    if (errDetail != null) {
+                        lastMsg = errDetail.optString("message", "");
                     }
-                } catch (Exception ignored) {}
-
-                if (lastCode == 503) {
-                    Thread.sleep(1500);
-                    continue;
                 }
-                break;
+            } catch (Exception ignored) {}
+
+            if (lastCode == 404 && idx == modelsToTry.size() - 1) {
+                discoverLiveFlashModels(host, cleanKey, modelsToTry);
             }
         }
         throw new Exception("API Code " + lastCode + (lastMsg.isEmpty() ? "" : " - " + lastMsg));
+    }
+
+    private void discoverLiveFlashModels(String host, String cleanKey, ArrayList<String> modelsToTry) {
+        try {
+            URL listUrl = new URL("https://" + host + "/v1beta/models?key=" + cleanKey);
+            HttpURLConnection lConn = (HttpURLConnection) listUrl.openConnection();
+            lConn.setRequestMethod("GET");
+            if (lConn.getResponseCode() == 200) {
+                BufferedReader lbr = new BufferedReader(new InputStreamReader(lConn.getInputStream(), StandardCharsets.UTF_8));
+                StringBuilder lsb = new StringBuilder();
+                String lline;
+                while ((lline = lbr.readLine()) != null) lsb.append(lline);
+                lbr.close();
+                JSONArray arr = new JSONObject(lsb.toString()).optJSONArray("models");
+                if (arr != null) {
+                    for (int j = 0; j < arr.length(); j++) {
+                        JSONObject mObj = arr.getJSONObject(j);
+                        String mName = mObj.optString("name", "").replace("models/", "");
+                        String rawJson = mObj.toString();
+                        if (rawJson.contains("generateContent") && mName.contains("flash") && !modelsToTry.contains(mName)) {
+                            modelsToTry.add(mName);
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
     }
     private void say(String m) {
         isSpeaking = true;
@@ -1037,4 +1056,5 @@ public class YonuService extends Service {
         return null;
     }
 }
+
 
