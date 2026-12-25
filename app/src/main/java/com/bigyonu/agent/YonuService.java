@@ -26,6 +26,7 @@ import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
+import android.util.Base64;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -47,7 +48,6 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -56,6 +56,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public class YonuService extends Service {
+
+    private static final String LOCKED_GEMINI_MODEL = "gemini-2.5-flash-lite";
 
     private WindowManager wm;
     private ImageView floatingJerry;
@@ -67,11 +69,11 @@ public class YonuService extends Service {
     private TextToSpeech tts;
     private AudioManager audioManager;
     private PowerManager.WakeLock wakeLock;
-    private Handler h = new Handler(Looper.getMainLooper());
+    private final Handler h = new Handler(Looper.getMainLooper());
     private SharedPreferences sp;
 
-    private ExecutorService liveChatBrain = Executors.newSingleThreadExecutor();
-    private ExecutorService fiveHandsPool = Executors.newFixedThreadPool(5);
+    private final ExecutorService liveChatBrain = Executors.newSingleThreadExecutor();
+    private final ExecutorService fiveHandsPool = Executors.newFixedThreadPool(5);
 
     private boolean isOn = false;
     private boolean isSpeaking = false;
@@ -80,14 +82,15 @@ public class YonuService extends Service {
     private float initialX, initialY, initialTouchX, initialTouchY;
     private String recentChat = "";
 
-    private AtomicInteger handCounter = new AtomicInteger(0);
-    private ConcurrentHashMap<Integer, String> handsMemory = new ConcurrentHashMap<>();
-    private ConcurrentHashMap<Integer, File> completedFiles = new ConcurrentHashMap<>();
+    private final AtomicInteger handCounter = new AtomicInteger(0);
+    private final ConcurrentHashMap<Integer, String> handsMemory = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Integer, File> completedFiles = new ConcurrentHashMap<>();
 
     private String pendingActionType = "";
     private String pendingActionTarget = "";
-    private File pendingTargetFile = null;
-    @Override
+    private String pendingExtraPayload = "";
+    private String pendingExtraTitle = "";
+    private File pendingTargetFile = null;    @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         return START_STICKY;
     }
@@ -106,8 +109,8 @@ public class YonuService extends Service {
                 if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
                     tts.setLanguage(new Locale("hi", "IN"));
                 }
-                tts.setPitch(0.92f);
-                tts.setSpeechRate(1.05f);
+                tts.setPitch(0.95f);
+                tts.setSpeechRate(1.12f);
 
                 tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                     @Override
@@ -119,13 +122,13 @@ public class YonuService extends Service {
                     @Override
                     public void onDone(String utteranceId) {
                         isSpeaking = false;
-                        if (isOn) h.postDelayed(() -> startListening(), 600);
+                        if (isOn) h.postDelayed(() -> startListening(), 350);
                     }
 
                     @Override
                     public void onError(String utteranceId) {
                         isSpeaking = false;
-                        if (isOn) h.postDelayed(() -> startListening(), 600);
+                        if (isOn) h.postDelayed(() -> startListening(), 350);
                     }
                 });
             }
@@ -133,10 +136,6 @@ public class YonuService extends Service {
 
         setupFloatingUI();
         setupSpeechRecognizer();
-    }
-
-    private void muteBeep(boolean mute) {
-        // Realme speaker volume ko mehfooz rakhne ke liye khali rakha gaya hai
     }
 
     private void acquireSafeWakeLock() {
@@ -164,14 +163,15 @@ public class YonuService extends Service {
                     : new Notification.Builder(this);
 
             Notification notification = builder
-                    .setContentTitle("Big Yonu Ultron Mastermind")
-                    .setContentText("Live Chat + 5 Background Hands Active")
+                    .setContentTitle("Big Yonu Universal Mastermind")
+                    .setContentText("Fast Gemini 2.5 Flash Lite + 5 Agents Active")
                     .setSmallIcon(R.drawable.image_39086718)
                     .build();
 
             startForeground(1, notification);
         } catch (Exception ignored) {}
-    }    private void setupFloatingUI() {
+    }
+    private void setupFloatingUI() {
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         int layoutFlag = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
                 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -259,7 +259,8 @@ public class YonuService extends Service {
         orbsParams.x = 18;
         orbsParams.y = 240;
         try { wm.addView(orbsContainer, orbsParams); } catch (Exception ignored) {}
-    }    private void showLiveStep(String stepText) {
+    }
+    private void showLiveStep(String stepText) {
         h.post(() -> {
             if (liveActionBanner != null) {
                 liveActionBanner.setText("⚡ " + stepText);
@@ -276,7 +277,7 @@ public class YonuService extends Service {
 
     private TextView createPendingGlobe(int handNum) {
         TextView globe = new TextView(this);
-        globe.setText("⚙️ #" + handNum + "\nPENDING");
+        globe.setText("⚙️ #" + handNum + "\nWORKING");
         globe.setTextColor(Color.WHITE);
         globe.setTextSize(9);
         globe.setTypeface(null, Typeface.BOLD);
@@ -293,7 +294,7 @@ public class YonuService extends Service {
         globe.setLayoutParams(lp);
 
         ObjectAnimator spin = ObjectAnimator.ofFloat(globe, "rotation", 0f, 360f);
-        spin.setDuration(1800);
+        spin.setDuration(1400);
         spin.setRepeatCount(ValueAnimator.INFINITE);
         spin.setInterpolator(new LinearInterpolator());
         spin.start();
@@ -391,7 +392,7 @@ public class YonuService extends Service {
                         setupSpeechRecognizer();
                     }
                     if (!isSpeaking) {
-                        h.postDelayed(() -> startListening(), 900);
+                        h.postDelayed(() -> startListening(), 500);
                     }
                 }
 
@@ -408,7 +409,7 @@ public class YonuService extends Service {
                         }
                     }
                     if (isOn && !isSpeaking) {
-                        h.postDelayed(() -> startListening(), 700);
+                        h.postDelayed(() -> startListening(), 400);
                     }
                 }
             });
@@ -429,7 +430,7 @@ public class YonuService extends Service {
                 isListening = true;
             } catch (Exception e) {
                 isListening = false;
-                h.postDelayed(this::startListening, 1000);
+                h.postDelayed(this::startListening, 600);
             }
         });
     }
@@ -440,11 +441,12 @@ public class YonuService extends Service {
         }
         isListening = false;
     }
+
     private String buildFullHandsReport() {
         if (handsMemory.isEmpty()) return "Abhi side par koi kaam pending nahi hai";
         StringBuilder sb = new StringBuilder();
         for (Map.Entry<Integer, String> entry : handsMemory.entrySet()) {
-            sb.append("Hand ").append(entry.getKey()).append(": ").append(entry.getValue()).append("; ");
+            sb.append("Agent ").append(entry.getKey()).append(": ").append(entry.getValue()).append("; ");
         }
         return sb.toString();
     }
@@ -455,46 +457,69 @@ public class YonuService extends Service {
         if (!pendingActionType.isEmpty() || pendingTargetFile != null) {
             if (lower.contains("haan") || lower.contains("kar do") || lower.contains("send")
                     || lower.contains("install") || lower.contains("khol") || lower.contains("delete")
-                    || lower.contains("theek hai") || cmd.contains("ہاں") || cmd.contains("بھیج") || cmd.contains("انسٹال")) {
+                    || lower.contains("push") || lower.contains("theek hai") || lower.contains("yes")
+                    || cmd.contains("ہاں") || cmd.contains("بھیج") || cmd.contains("انسٹال") || cmd.contains("کر دو")) {
                 String act = pendingActionType;
                 String tgt = pendingActionTarget;
+                String payload = pendingExtraPayload;
+                String title = pendingExtraTitle;
                 File file = pendingTargetFile;
+
                 pendingActionType = "";
                 pendingActionTarget = "";
+                pendingExtraPayload = "";
+                pendingExtraTitle = "";
                 pendingTargetFile = null;
-                executeApprovedFinalStep(act, tgt, file);
+
+                executeApprovedFinalStep(act, tgt, payload, title, file);
                 return;
-            } else if (lower.contains("nahi") || lower.contains("ruk") || lower.contains("cancel") || lower.contains("نہیں")) {
+            } else if (lower.contains("nahi") || lower.contains("ruk") || lower.contains("cancel")
+                    || lower.contains("no") || cmd.contains("نہیں")) {
                 pendingActionType = "";
                 pendingActionTarget = "";
+                pendingExtraPayload = "";
+                pendingExtraTitle = "";
                 pendingTargetFile = null;
                 hideLiveStep();
-                say("Theek hai Sardar, aakhri qadam rok diya hai. Ab agla hukam sunao.");
+                say("Theek hai Sahil, Master Vault ne aakhri qadam rok diya hai. Agla hukam sunao.");
                 return;
             }
         }
 
+        showLiveStep("Soch raha hoon...");
         liveChatBrain.execute(() -> processUltronLiveBrain(cmd));
     }
-
-    private void executeApprovedFinalStep(String action, String target, File file) {
+    private void executeApprovedFinalStep(String action, String target, String payload, String title, File file) {
+        if ("GITHUB_PUSH".equals(action)) {
+            showLiveStep("GitHub par code push ho raha hai: " + target);
+            fiveHandsPool.execute(() -> {
+                boolean ok = pushFileToGitHub(target, payload, title);
+                hideLiveStep();
+                if (ok) {
+                    say("Sahil, GitHub par " + target + " kamyabi se push ho gaya hai. Kya agla step shuru karoon?");
+                } else {
+                    say("Sahil, GitHub push mein masla aaya. Check karein ke app mein GitHub Token mehfooz hai ya nahi.");
+                }
+            });
+            return;
+        }
         if ("INSTALL_OR_OPEN".equals(action) && file != null) {
-            showLiveStep("Install / Open kar raha hoon: " + file.getName());
+            showLiveStep("Open kar raha hoon: " + file.getName());
             openGeneratedFile(file);
-            say("Haan bhai kar diya hai install ya open, ab agla hukam sunao.");
-            h.postDelayed(this::hideLiveStep, 3000);
+            say("Sahil, file khol di hai. Kya agla kaam shuru karoon?");
+            h.postDelayed(this::hideLiveStep, 2500);
             return;
         }
         if ("DELETE_FILE".equals(action) && file != null) {
             showLiveStep("Delete kar raha hoon: " + file.getName());
             if (file.exists()) file.delete();
-            say("Haan bhai kar diya hai delete, ab agla hukam sunao.");
-            h.postDelayed(this::hideLiveStep, 3000);
+            say("Sahil, file delete kar di hai. Agla hukam sunao.");
+            h.postDelayed(this::hideLiveStep, 2500);
             return;
         }
         if (YonuAcc.instance != null) {
             if ("CLICK_TEXT".equals(action)) {
-                showLiveStep("Aakhri button daba raha hoon: " + target);
+                showLiveStep("Button daba raha hoon: " + target);
                 YonuAcc.instance.clickByText(target);
             } else if ("CALL".equals(action)) {
                 showLiveStep("Call mila raha hoon: " + target);
@@ -502,43 +527,49 @@ public class YonuService extends Service {
                 callIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 startActivity(callIntent);
             }
+            say("Sahil, yeh qadam mukammal ho gaya hai. Agla hukam sunao.");
+            h.postDelayed(this::hideLiveStep, 2500);
         }
-        say("Haan bhai kar diya hai kaam, ab agla hukam sunao.");
-        h.postDelayed(this::hideLiveStep, 3000);
     }
+
     private void processUltronLiveBrain(String userCmd) {
         String apiKey = sp.getString("gemini_key", "").trim();
         if (apiKey.isEmpty()) {
-            say("Sardar pehle app mein Gemini key mehfooz karein.");
+            hideLiveStep();
+            say("Sahil, pehle app mein apni Gemini API key mehfooz karein.");
             return;
         }
 
         String screenContext = (YonuAcc.instance != null) ? YonuAcc.instance.dumpScreenDetails() : "Accessibility OFF";
         String permanentMem = sp.getString("ultron_memory", "");
 
-        String ultronPrompt = "Tum Big Yonu ho—Sardar (Sahil) ke sabse khaas yaar, Ultron se zyada tez mastermind, aur teacher jaisa bhari lehja rakhne wale assistant:\n"
-                + "1. Kabhi bhi robot ki tarah boring mat bolo! Tumhari baat mein apna style, yaarana, aur confidence hona chahiye.\n"
-                + "2. Hamesha reply mein sirf Roman Urdu likho (aasan aur seedhi Urdu mein) taake voice bilkul saaf bole.\n"
-                + "3. Agar Sardar ne 1 ya 4-5 apps, software, games, websites, ya icons banane ka order diya hai, toh 'build_tasks' mein daalo.\n"
-                + "4. Agar mobile par koi kaam karna hai toh 'mobile_actions' do aur 'ask_permission':true rakho taake aakhri click ya call se pehle ijazat le sakein.\n"
-                + "Sirf valid JSON return karo:\n"
+        String ultronPrompt = "Tum Big Yonu ho—Sahil ke wafadar, tez-tareen AI Mastermind aur Universal Factory Master. "
+                + "1. Kabhi robot ki tarah boring mat bolo; natural, pur-aitemad aur respectful Roman Urdu mein jawab do taake Urdu awaz bilkul saaf bole. "
+                + "2. Har jawab chota, seedha aur tez rakho, aur har kaam ke end par Sahil se aglay step ki confirmation maango. "
+                + "3. Agar Sahil koi website, app code, ya project banane ko kahe toh 'build_tasks' mein task daalo. "
+                + "4. Agar Sahil GitHub par koi file/code push karne ko kahe toh 'github_push' mein file path, code, aur commit message do. "
+                + "5. Agar mobile screen par kaam karna ho toh 'mobile_actions' do aur 'ask_permission':true rakho taake Master Vault pehle Sahil se ijazat le. "
+                + "Sirf valid JSON return karo (bina markdown ke):\n"
                 + "{\"reply\":\"Roman Urdu jawab\",\"save_memory\":\"agar koi nayi baat yaad rakhni ho warna khali\","
-                + "\"build_tasks\":[{\"title\":\"Urdu naam\",\"spec\":\"poori tafseel\"}],"
-                + "\"mobile_actions\":[{\"type\":\"OPEN_APP|CLICK|TAP|TYPE|CLEAR|SCROLL_DOWN|SCROLL_UP|BACK|HOME\",\"val\":\"target\",\"x\":0,\"y\":0,\"live_lbl\":\"step\"}],"
-                + "\"ask_permission\":false,\"perm_action\":\"CLICK_TEXT|CALL\",\"perm_target\":\"Send\",\"permission_question\":\"Sardar sab tayyar hai, kya ab aakhri button daba doon?\"}";
+                + "\"build_tasks\":[{\"title\":\"ProjectNaam\",\"spec\":\"poori tafseel\"}],"
+                + "\"github_push\":{\"path\":\"folder/file.html\",\"content\":\"full code\",\"message\":\"commit msg\"},"
+                + "\"mobile_actions\":[{\"type\":\"OPEN_APP|CLICK|TAP|TYPE|CLEAR|SCROLL_DOWN|SCROLL_UP|BACK|HOME\",\"val\":\"value\",\"x\":0,\"y\":0,\"live_lbl\":\"step\"}],"
+                + "\"ask_permission\":false,\"perm_action\":\"CLICK_TEXT|CALL\",\"perm_target\":\"Send\",\"permission_question\":\"Sahil, sab tayyar hai, kya aakhri button daba doon?\"}";
 
         String fullInput = ultronPrompt
-                + "\nUltron Permanent Memory: " + permanentMem
-                + "\n5 Hands Live Status: " + buildFullHandsReport()
+                + "\nMemory: " + permanentMem
+                + "\nActive Agents: " + buildFullHandsReport()
                 + "\nRecent Chat: " + recentChat
-                + "\nCurrent Screen:\n" + screenContext
-                + "\nSardar Live Voice: " + userCmd;
-
+                + "\nCurrent Screen: " + screenContext
+                + "\nSahil Said: " + userCmd;
         try {
-            String raw = callGeminiAPI(apiKey, fullInput).replace("```json", "").replace("```", "").trim();
-            JSONObject obj = new JSONObject(raw);
+            String raw = callGeminiAPI(apiKey, fullInput)
+                    .replace("```json", "")
+                    .replace("```", "")
+                    .trim();
 
-            String reply = obj.optString("reply", "Hukam Sardar.").replace("*", "").replace("#", "");
+            JSONObject obj = new JSONObject(raw);
+            String reply = obj.optString("reply", "Ji Sahil, hukam.").replace("*", "").replace("#", "");
             String newMem = obj.optString("save_memory", "").trim();
 
             if (!newMem.isEmpty()) {
@@ -547,9 +578,10 @@ public class YonuService extends Service {
                 sp.edit().putString("ultron_memory", updatedMem).apply();
             }
 
-            recentChat = "Sardar: " + userCmd + " | Yonu: " + reply;
+            recentChat = "Sahil: " + userCmd + " | Yonu: " + reply;
             if (recentChat.length() > 1000) recentChat = recentChat.substring(recentChat.length() - 1000);
 
+            hideLiveStep();
             say(reply);
 
             JSONArray buildTasks = obj.optJSONArray("build_tasks");
@@ -557,19 +589,29 @@ public class YonuService extends Service {
                 for (int i = 0; i < buildTasks.length(); i++) {
                     JSONObject bt = buildTasks.getJSONObject(i);
                     int handNum = handCounter.incrementAndGet();
-                    String title = bt.optString("title", "Project " + handNum);
+                    String title = bt.optString("title", "Project_" + handNum);
                     String spec = bt.optString("spec", userCmd);
 
-                    handsMemory.put(handNum, "PENDING - " + title + " (Tayyar ho raha hai)");
+                    handsMemory.put(handNum, "WORKING - " + title);
                     TextView globe = createPendingGlobe(handNum);
                     fiveHandsPool.execute(() -> executeWorkerHandBuild(handNum, title, spec, globe, apiKey));
                 }
             }
 
+            JSONObject ghPush = obj.optJSONObject("github_push");
+            if (ghPush != null && !ghPush.optString("path", "").isEmpty()) {
+                pendingActionType = "GITHUB_PUSH";
+                pendingActionTarget = ghPush.optString("path");
+                pendingExtraPayload = ghPush.optString("content", "");
+                pendingExtraTitle = ghPush.optString("message", "Auto-update by Big Yonu");
+                showLiveStep("Vault Lock: GitHub Push Ijazat (" + pendingActionTarget + ")");
+                say("Sahil, " + pendingActionTarget + " ka code tayyar hai. Kya main isay GitHub par push kar doon?");
+            }
+
             JSONArray mobActions = obj.optJSONArray("mobile_actions");
             if (mobActions != null && mobActions.length() > 0 && YonuAcc.instance != null) {
                 int handNum = handCounter.incrementAndGet();
-                handsMemory.put(handNum, "PENDING - Mobile Screen Control Jari Hai");
+                handsMemory.put(handNum, "WORKING - Screen Autopilot");
                 TextView globe = createPendingGlobe(handNum);
 
                 fiveHandsPool.execute(() -> {
@@ -582,7 +624,7 @@ public class YonuService extends Service {
                             int x = act.optInt("x", 0);
                             int y = act.optInt("y", 0);
 
-                            handsMemory.put(handNum, "PENDING - " + liveLbl);
+                            handsMemory.put(handNum, "WORKING - " + liveLbl);
                             showLiveStep("#" + handNum + " " + liveLbl);
 
                             if ("OPEN_APP".equals(type)) YonuAcc.instance.openAppByName(val);
@@ -594,7 +636,7 @@ public class YonuService extends Service {
                             else if ("SCROLL_UP".equals(type)) YonuAcc.instance.scrollUp();
                             else if ("BACK".equals(type)) YonuAcc.instance.goBack();
                             else if ("HOME".equals(type)) YonuAcc.instance.goHome();
-                            Thread.sleep(1000);
+                            Thread.sleep(700);
                         }
                         handsMemory.put(handNum, "COMPLETE - Aakhri Ijazat Ka Intezar");
                         markGlobeComplete(handNum, globe, null);
@@ -602,8 +644,8 @@ public class YonuService extends Service {
                         if (obj.optBoolean("ask_permission", true)) {
                             pendingActionType = obj.optString("perm_action", "CLICK_TEXT");
                             pendingActionTarget = obj.optString("perm_target", "Send");
-                            String q = obj.optString("permission_question", "Sardar sab tayyar hai, kya ab aakhri button daba doon?");
-                            showLiveStep("Ijazat ka intezar: " + pendingActionTarget);
+                            String q = obj.optString("permission_question", "Sahil, sab tayyar hai, kya aakhri button daba doon?");
+                            showLiveStep("Vault Lock: " + pendingActionTarget);
                             say(q);
                         } else {
                             hideLiveStep();
@@ -613,42 +655,95 @@ public class YonuService extends Service {
                     }
                 });
             }
+
         } catch (Exception e) {
-            say("Sardar rabte mein error aaya hai: " + e.getMessage());
+            hideLiveStep();
+            say("Sahil, rabte mein masla aaya: " + e.getMessage());
         }
     }
     private void executeWorkerHandBuild(int handNum, String title, String spec, TextView globe, String apiKey) {
-        String buildPrompt = "You are Big Yonu Worker Hand #" + handNum + ". Build a complete, working single-file HTML5 app/game.\n"
+        String buildPrompt = "You are Big Yonu Worker Agent #" + handNum + ". Build a complete, clean, working single-file HTML5/JS app or tool. "
                 + "Return ONLY valid JSON without markdown:\n"
-                + "{\"filename\":\"yonu_hand_" + handNum + ".html\",\"code\":\"<!DOCTYPE html>...\"}";
+                + "{\"filename\":\"yonu_agent_" + handNum + ".html\",\"code\":\"...\"}";
 
         try {
             String raw = callGeminiAPI(apiKey, buildPrompt + "\nTask: " + title + " - " + spec)
-                    .replace("```json", "").replace("```", "").trim();
+                    .replace("```json", "")
+                    .replace("```", "")
+                    .trim();
             JSONObject obj = new JSONObject(raw);
-            String fileName = obj.optString("filename", "yonu_hand_" + handNum + ".html");
+            String fileName = obj.optString("filename", "yonu_agent_" + handNum + ".html");
             String code = obj.optString("code", "<h1>Big Yonu</h1>");
 
             File saved = saveToDownloads(fileName, code);
             if (saved != null) {
-                handsMemory.put(handNum, "COMPLETE - " + title + " (" + fileName + " tayyar ho chuka hai)");
+                handsMemory.put(handNum, "COMPLETE - " + title + " (" + fileName + ")");
                 completedFiles.put(handNum, saved);
 
                 String oldMem = sp.getString("ultron_memory", "");
-                sp.edit().putString("ultron_memory", oldMem + " | Project #" + handNum + " (" + title + ") Downloads mein mehfooz hai").apply();
+                sp.edit().putString("ultron_memory", oldMem + " | Agent #" + handNum + " (" + title + ") built").apply();
 
                 pendingActionType = "INSTALL_OR_OPEN";
                 pendingTargetFile = saved;
 
                 markGlobeComplete(handNum, globe, () -> openGeneratedFile(saved));
-                say("Tayyar ho gaya hai, ab batao install karein ya kholein: " + title);
+                say("Sahil, Agent " + handNum + " ne " + title + " tayyar kar diya hai. Kya main isay khol kar dikhaoon?");
             } else {
-                handsMemory.put(handNum, "ERROR - File mehfooz nahi ho saki");
+                handsMemory.put(handNum, "ERROR - File save nahi ho saki");
                 h.post(() -> orbsContainer.removeView(globe));
             }
         } catch (Exception e) {
             handsMemory.put(handNum, "ERROR - " + e.getMessage());
             h.post(() -> orbsContainer.removeView(globe));
+        }
+    }
+
+    private boolean pushFileToGitHub(String filePath, String content, String commitMsg) {
+        try {
+            String token = sp.getString("github_token", "").trim();
+            String repo = sp.getString("github_repo", "Sahil746-svg/bigYonu-").trim();
+            if (token.isEmpty()) return false;
+
+        String apiUrl = "https://" + String.join(".", "api", "github", "com") + "/repos/" + repo + "/contents/" + filePath;
+            String existingSha = "";
+
+            try {
+                HttpURLConnection getConn = (HttpURLConnection) new URL(apiUrl).openConnection();
+                getConn.setRequestMethod("GET");
+                getConn.setRequestProperty("Authorization", "Bearer " + token);
+                getConn.setRequestProperty("Accept", "application/vnd.github+json");
+                if (getConn.getResponseCode() == 200) {
+                    BufferedReader br = new BufferedReader(new InputStreamReader(getConn.getInputStream(), StandardCharsets.UTF_8));
+                    StringBuilder sb = new StringBuilder();
+                    String line;
+                    while ((line = br.readLine()) != null) sb.append(line);
+                    br.close();
+                    existingSha = new JSONObject(sb.toString()).optString("sha", "");
+                }
+            } catch (Exception ignored) {}
+
+            HttpURLConnection putConn = (HttpURLConnection) new URL(apiUrl).openConnection();
+            putConn.setRequestMethod("PUT");
+            putConn.setRequestProperty("Authorization", "Bearer " + token);
+            putConn.setRequestProperty("Accept", "application/vnd.github+json");
+            putConn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+            putConn.setDoOutput(true);
+
+            JSONObject body = new JSONObject();
+            body.put("message", commitMsg);
+            body.put("content", Base64.encodeToString(content.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP));
+            if (!existingSha.isEmpty()) {
+                body.put("sha", existingSha);
+            }
+
+            try (OutputStream os = putConn.getOutputStream()) {
+                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            }
+
+            int code = putConn.getResponseCode();
+            return (code == 200 || code == 201);
+        } catch (Exception e) {
+            return false;
         }
     }
 
@@ -675,97 +770,52 @@ public class YonuService extends Service {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivity(intent);
         } catch (Exception ignored) {}
-    }    private String callGeminiAPI(String apiKey, String promptText) throws Exception {
-        JSONObject part = new JSONObject().put("text", promptText);
-        JSONObject content = new JSONObject().put("parts", new JSONArray().put(part));
-        JSONObject body = new JSONObject().put("contents", new JSONArray().put(content));
-
-        String domain = String.join(".", "generativelanguage", "googleapis", "com");
-
-        List<String> modelsToTry = new ArrayList<>();
-        modelsToTry.add("gemini-3.5-flash-lite");
-        modelsToTry.add("gemini-3.8-flash");
-        modelsToTry.add("gemini-4-hydrogen");
-        modelsToTry.add("gemini-4-neon");
-
-        int lastCode = 404;
-
-        for (String modelName : modelsToTry) {
-            String res = sendPostToModel(domain, modelName, apiKey, body);
-            if (res != null) return res;
-        }
-
-        // Agar upar wale models na milein to aapki API key ke live active models khud dhoond kar chalayega:
-        try {
-            URL listUrl = new URL("https://" + domain + "/v1beta/models?key=" + apiKey);
-            HttpURLConnection listConn = (HttpURLConnection) listUrl.openConnection();
-            listConn.setRequestMethod("GET");
-            listConn.setConnectTimeout(10000);
-            listConn.setReadTimeout(10000);
-
-            if (listConn.getResponseCode() == 200) {
-                BufferedReader br = new BufferedReader(new InputStreamReader(listConn.getInputStream(), StandardCharsets.UTF_8));
-                StringBuilder sb = new StringBuilder();
-                String line;
-                while ((line = br.readLine()) != null) sb.append(line);
-                br.close();
-
-                JSONArray liveModels = new JSONObject(sb.toString()).optJSONArray("models");
-                if (liveModels != null) {
-                    for (int i = 0; i < liveModels.length(); i++) {
-                        JSONObject m = liveModels.getJSONObject(i);
-                        String supported = m.optJSONArray("supportedGenerationMethods") != null
-                                ? m.getJSONArray("supportedGenerationMethods").toString() : "";
-                        if (supported.contains("generateContent")) {
-                            String rawName = m.optString("name", "").replace("models/", "");
-                            if (!rawName.isEmpty()) {
-                                String res = sendPostToModel(domain, rawName, apiKey, body);
-                                if (res != null) return res;
-                            }
-                        }
-                    }
-                }
-            } else {
-                lastCode = listConn.getResponseCode();
-            }
-        } catch (Exception ignored) {}
-
-        throw new Exception("Code " + lastCode);
     }
 
-    private String sendPostToModel(String domain, String modelName, String apiKey, JSONObject body) {
-        try {
-            String fullUrl = "https://" + domain + "/v1beta/models/" + modelName + ":generateContent?key=" + apiKey;
-            URL url = new URL(fullUrl);
+    private String callGeminiAPI(String apiKey, String promptText) throws Exception {
+        JSONObject part = new JSONObject().put("text", promptText);
+        JSONObject content = new JSONObject().put("parts", new JSONArray().put(part));
+        JSONObject genConfig = new JSONObject()
+                .put("temperature", 0.4)
+                .put("maxOutputTokens", 1200);
 
-            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-            conn.setRequestMethod("POST");
-            conn.setRequestProperty("Content-Type", "application/json");
-            conn.setConnectTimeout(12000);
-            conn.setReadTimeout(20000);
-            conn.setDoOutput(true);
+        JSONObject body = new JSONObject()
+                .put("contents", new JSONArray().put(content))
+                .put("generationConfig", genConfig);
 
-            try (OutputStream os = conn.getOutputStream()) {
-                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
-            }
+    String endpoint = "https://" + String.join(".", "generativelanguage", "googleapis", "com") + "/v1beta/models/"
+        
+          + LOCKED_GEMINI_MODEL + ":generateContent?key=" + apiKey;
 
-            if (conn.getResponseCode() == 200) {
-                BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
-                StringBuilder sb = new StringBuilder();
-                String line;
-                while ((line = br.readLine()) != null) sb.append(line);
-                br.close();
+        HttpURLConnection conn = (HttpURLConnection) new URL(endpoint).openConnection();
+        conn.setRequestMethod("POST");
+        conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+        conn.setConnectTimeout(8000);
+        conn.setReadTimeout(15000);
+        conn.setDoOutput(true);
 
-                JSONObject respJson = new JSONObject(sb.toString());
-                return respJson.getJSONArray("candidates")
-                        .getJSONObject(0)
-                        .getJSONObject("content")
-                        .getJSONArray("parts")
-                        .getJSONObject(0)
-                        .getString("text");
-            }
-        } catch (Exception ignored) {}
-        return null;
+        try (OutputStream os = conn.getOutputStream()) {
+            os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+        }
+
+        int responseCode = conn.getResponseCode();
+        if (responseCode == 200) {
+            BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = br.readLine()) != null) sb.append(line);
+            br.close();
+
+            JSONObject respJson = new JSONObject(sb.toString());
+            return respJson.getJSONArray("candidates")
+                    .getJSONObject(0)
+                    .getJSONObject("content")
+                    .getJSONArray("parts")
+                    .getJSONObject(0)
+                    .getString("text");
+        } else {
+            throw new Exception("API Code " + responseCode);
+        }
     }
 
     private void say(String m) {
@@ -777,7 +827,7 @@ public class YonuService extends Service {
             params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f);
             tts.speak(m, TextToSpeech.QUEUE_FLUSH, params, "YONUID");
         }
-        long fallbackDelay = Math.max(4000, m.length() * 120L);
+        long fallbackDelay = Math.max(3000, m.length() * 95L);
         h.postDelayed(() -> {
             if (isSpeaking) {
                 isSpeaking = false;
@@ -816,5 +866,4 @@ public class YonuService extends Service {
         return null;
     }
 }
-
 
