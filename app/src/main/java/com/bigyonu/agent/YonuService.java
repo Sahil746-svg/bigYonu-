@@ -260,7 +260,8 @@ public class YonuService extends Service {
         orbsParams.x = 18;
         orbsParams.y = 240;
         try { wm.addView(orbsContainer, orbsParams); } catch (Exception ignored) {}
-    }    private void showLiveStep(String stepText) {
+    }
+    private void showLiveStep(String stepText) {
         h.post(() -> {
             if (liveActionBanner != null) {
                 liveActionBanner.setText("⚡ " + stepText);
@@ -587,7 +588,6 @@ public class YonuService extends Service {
             hideLiveStep();
             say(reply);
 
-            // 1. Multi-Agent Build Tasks in Side Globes
             JSONArray buildTasks = obj.optJSONArray("build_tasks");
             if (buildTasks != null && buildTasks.length() > 0) {
                 for (int i = 0; i < buildTasks.length(); i++) {
@@ -602,7 +602,6 @@ public class YonuService extends Service {
                 }
             }
 
-            // 2. Self-Evolving Feature Upgrade in Side Globe
             JSONObject selfUpgrade = obj.optJSONObject("self_upgrade");
             if (selfUpgrade != null && !selfUpgrade.optString("instruction", "").isEmpty()) {
                 int handNum = handCounter.incrementAndGet();
@@ -614,7 +613,6 @@ public class YonuService extends Service {
                 fiveHandsPool.execute(() -> executeSelfUpgradeInGlobe(handNum, targetFile, instruction, globe, apiKey));
             }
 
-            // 3. Direct GitHub Push Request
             JSONObject ghPush = obj.optJSONObject("github_push");
             if (ghPush != null && !ghPush.optString("path", "").isEmpty()) {
                 pendingActionType = "GITHUB_PUSH";
@@ -625,7 +623,6 @@ public class YonuService extends Service {
                 say("Boss, " + pendingActionTarget + " ka code tayyar hai. Kya main isay GitHub par push kar doon?");
             }
 
-            // 4. Mobile Screen Autopilot
             JSONArray mobActions = obj.optJSONArray("mobile_actions");
             if (mobActions != null && mobActions.length() > 0 && YonuAcc.instance != null) {
                 int handNum = handCounter.incrementAndGet();
@@ -892,38 +889,41 @@ public class YonuService extends Service {
                 .put("contents", new JSONArray().put(content))
                 .put("generationConfig", genConfig);
 
-        String endpoint = "https://" + String.join(".", "generativelanguage", "googleapis", "com") + "/v1beta/models/"
-                + LOCKED_GEMINI_MODEL + ":generateContent?key=" + apiKey;
+        String[] modelsToTry = new String[]{LOCKED_GEMINI_MODEL, "gemini-3.5-flash-lite"};
+        String host = String.join(".", "generativelanguage", "googleapis", "com");
+        int lastCode = 404;
 
-        HttpURLConnection conn = (HttpURLConnection) new URL(endpoint).openConnection();
-        conn.setRequestMethod("POST");
-        conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-        conn.setConnectTimeout(10000);
-        conn.setReadTimeout(25000);
-        conn.setDoOutput(true);
+        for (String modelName : modelsToTry) {
+            String endpoint = "https://" + host + "/v1beta/models/" + modelName + ":generateContent?key=" + apiKey;
+            HttpURLConnection conn = (HttpURLConnection) new URL(endpoint).openConnection();
+            conn.setRequestMethod("POST");
+            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(25000);
+            conn.setDoOutput(true);
 
-        try (OutputStream os = conn.getOutputStream()) {
-            os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            }
+
+            lastCode = conn.getResponseCode();
+            if (lastCode == 200) {
+                BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = br.readLine()) != null) sb.append(line);
+                br.close();
+
+                JSONObject respJson = new JSONObject(sb.toString());
+                return respJson.getJSONArray("candidates")
+                        .getJSONObject(0)
+                        .getJSONObject("content")
+                        .getJSONArray("parts")
+                        .getJSONObject(0)
+                        .getString("text");
+            }
         }
-
-        int responseCode = conn.getResponseCode();
-        if (responseCode == 200) {
-            BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
-            StringBuilder sb = new StringBuilder();
-            String line;
-            while ((line = br.readLine()) != null) sb.append(line);
-            br.close();
-
-            JSONObject respJson = new JSONObject(sb.toString());
-            return respJson.getJSONArray("candidates")
-                    .getJSONObject(0)
-                    .getJSONObject("content")
-                    .getJSONArray("parts")
-                    .getJSONObject(0)
-                    .getString("text");
-        } else {
-            throw new Exception("API Code " + responseCode);
-        }
+        throw new Exception("API Code " + lastCode);
     }
 
     private void say(String m) {
@@ -974,4 +974,3 @@ public class YonuService extends Service {
         return null;
     }
 }
-
