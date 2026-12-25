@@ -166,7 +166,7 @@ public class YonuService extends Service {
             Notification notification = builder
                     .setContentTitle("Big Yonu Autonomous Mastermind")
                     .setContentText("Autonomous Loop + Logical Ultron + 5 Globes Active")
-                    .setSmallIcon(R.drawable.image_30086718)
+                    .setSmallIcon(R.drawable.image_39086718)
                     .build();
 
             startForeground(1, notification);
@@ -203,7 +203,7 @@ public class YonuService extends Service {
         try { wm.addView(liveActionBanner, bannerParams); } catch (Exception ignored) {}
 
         floatingJerry = new ImageView(this);
-        floatingJerry.setImageResource(R.drawable.image_30086718);
+        floatingJerry.setImageResource(R.drawable.image_39086718);
         floatingJerry.setScaleType(ImageView.ScaleType.CENTER_CROP);
         floatingJerry.setPadding(6, 6, 6, 6);
 
@@ -686,8 +686,7 @@ public class YonuService extends Service {
             hideLiveStep();
             say("Boss, rabte mein masla aaya: " + e.getMessage());
         }
-    }
-    private void executeWorkerHandBuild(int handNum, String title, String spec, TextView globe, String apiKey) {
+    }    private void executeWorkerHandBuild(int handNum, String title, String spec, TextView globe, String apiKey) {
         String buildPrompt = "You are Big Yonu Self-Healing Worker Agent #" + handNum + ". Build a complete, clean, bug-free single-file app/website.\n"
                 + "Return ONLY valid JSON:\n"
                 + "{\"filename\":\"yonu_agent_" + handNum + ".html\",\"code\":\"...\"}";
@@ -997,3 +996,4 @@ public class YonuService extends Service {
         return null;
     }
 }
+
