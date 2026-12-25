@@ -164,8 +164,8 @@ public class YonuService extends Service {
                     : new Notification.Builder(this);
 
             Notification notification = builder
-                    .setContentTitle("Big Yonu Self-Evolving Mastermind")
-                    .setContentText("Logical Ultron + Self-Upgrade + 5 Globes Active")
+                    .setContentTitle("Big Yonu Autonomous Mastermind")
+                    .setContentText("Autonomous Loop + Logical Ultron + 5 Globes Active")
                     .setSmallIcon(R.drawable.image_39086718)
                     .build();
 
@@ -552,7 +552,7 @@ public class YonuService extends Service {
                 + "5. Agar Boss GitHub par koi nayi file/code push karne ko kahein toh 'github_push' mein path, content, aur message do. "
                 + "6. Agar Boss tumhare apne andar (Yonu app mein) koi naya feature add karne ya khud ko upgrade karne ko kahein toh 'self_upgrade' object bharo (file default: 'app/src/main/java/com/bigyonu/agent/YonuService.java'). "
                 + "7. Agar mobile screen par kaam karna ho toh 'mobile_actions' do aur 'ask_permission':true rakho. "
-                + "Sirf valid JSON return karo (bina markdown ke):\n"
+                + "Sirf valid JSON object return karo:\n"
                 + "{\"reply\":\"Natural logical Roman Urdu jawab\",\"save_memory\":\"agar koi nayi baat yaad rakhni ho warna khali\","
                 + "\"build_tasks\":[{\"title\":\"ProjectNaam\",\"spec\":\"poori tafseel\"}],"
                 + "\"github_push\":{\"path\":\"folder/file.html\",\"content\":\"full code\",\"message\":\"commit msg\"},"
@@ -567,10 +567,12 @@ public class YonuService extends Service {
                 + "\nCurrent Screen: " + screenContext
                 + "\nBoss Said: " + userCmd;
         try {
-            String raw = callGeminiAPI(apiKey, fullInput)
-                    .replace("```json", "")
-                    .replace("```", "")
-                    .trim();
+            String raw = callGeminiAPI(apiKey, fullInput, true).trim();
+            int firstBrace = raw.indexOf("{");
+            int lastBrace = raw.lastIndexOf("}");
+            if (firstBrace != -1 && lastBrace != -1 && lastBrace > firstBrace) {
+                raw = raw.substring(firstBrace, lastBrace + 1);
+            }
 
             JSONObject obj = new JSONObject(raw);
             String reply = obj.optString("reply", "Ji Boss, hukam.").replace("*", "").replace("#", "");
@@ -675,10 +677,9 @@ public class YonuService extends Service {
             hideLiveStep();
             say("Boss, rabte mein masla aaya: " + e.getMessage());
         }
-    }
-    private void executeWorkerHandBuild(int handNum, String title, String spec, TextView globe, String apiKey) {
+    }    private void executeWorkerHandBuild(int handNum, String title, String spec, TextView globe, String apiKey) {
         String buildPrompt = "You are Big Yonu Self-Healing Worker Agent #" + handNum + ". Build a complete, clean, bug-free single-file HTML5/JS app or tool. "
-                + "Return ONLY valid JSON without markdown:\n"
+                + "Return ONLY valid JSON:\n"
                 + "{\"filename\":\"yonu_agent_" + handNum + ".html\",\"code\":\"...\"}";
 
         String lastError = "";
@@ -697,10 +698,12 @@ public class YonuService extends Service {
                         ? buildPrompt + "\nTask: " + title + " - " + spec
                         : buildPrompt + "\nTask: " + title + " - " + spec + "\nPrevious error: " + lastError + ". Fix this completely and return valid JSON.";
 
-                String raw = callGeminiAPI(apiKey, promptToSend)
-                        .replace("```json", "")
-                        .replace("```", "")
-                        .trim();
+                String raw = callGeminiAPI(apiKey, promptToSend, true).trim();
+                int firstBrace = raw.indexOf("{");
+                int lastBrace = raw.lastIndexOf("}");
+                if (firstBrace != -1 && lastBrace != -1 && lastBrace > firstBrace) {
+                    raw = raw.substring(firstBrace, lastBrace + 1);
+                }
 
                 JSONObject obj = new JSONObject(raw);
                 String fileName = obj.optString("filename", "yonu_agent_" + handNum + ".html");
@@ -752,7 +755,7 @@ public class YonuService extends Service {
                     + "Return ONLY the complete updated Java source code (NO markdown backticks, NO explanation).\n"
                     + "Requested Feature: " + instruction + "\n\nExisting Code:\n" + currentCode;
 
-            String upgradedCode = callGeminiAPI(apiKey, upgradePrompt)
+            String upgradedCode = callGeminiAPI(apiKey, upgradePrompt, false)
                     .replace("```java", "")
                     .replace("```", "")
                     .trim();
@@ -879,11 +882,18 @@ public class YonuService extends Service {
     }
 
     private String callGeminiAPI(String apiKey, String promptText) throws Exception {
+        return callGeminiAPI(apiKey, promptText, false);
+    }
+
+    private String callGeminiAPI(String apiKey, String promptText, boolean forceJson) throws Exception {
         JSONObject part = new JSONObject().put("text", promptText);
         JSONObject content = new JSONObject().put("parts", new JSONArray().put(part));
         JSONObject genConfig = new JSONObject()
                 .put("temperature", 0.5)
                 .put("maxOutputTokens", 4096);
+        if (forceJson) {
+            genConfig.put("responseMimeType", "application/json");
+        }
 
         JSONObject body = new JSONObject()
                 .put("contents", new JSONArray().put(content))
@@ -974,3 +984,4 @@ public class YonuService extends Service {
         return null;
     }
 }
+
