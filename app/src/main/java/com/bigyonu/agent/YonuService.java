@@ -1076,3 +1076,196 @@ public class YonuService extends Service {
         }
     }
 
+    private String callGeminiAPI(String apiKey, String promptText, boolean forceJson) throws Exception {
+        String cleanKey = apiKey.replaceAll("\\s+", "");
+        JSONObject part = new JSONObject().put("text", promptText);
+        JSONObject content = new JSONObject().put("parts", new JSONArray().put(part));
+        JSONObject genConfig = new JSONObject()
+                .put("temperature", 0.5)
+                .put("maxOutputTokens", 4096);
+        if (forceJson) {
+            genConfig.put("responseMimeType", "application/json");
+        }
+
+        JSONObject body = new JSONObject()
+                .put("contents", new JSONArray().put(content))
+                .put("generationConfig", genConfig);
+
+        String host = String.join(".", "generativelanguage", "googleapis", "com");
+        ArrayList<String> modelsToTry = new ArrayList<>();
+
+        if (!cachedWorkingModel.isEmpty()) modelsToTry.add(cachedWorkingModel);
+        if (!modelsToTry.contains(LOCKED_GEMINI_MODEL)) modelsToTry.add(LOCKED_GEMINI_MODEL);
+        if (!modelsToTry.contains("gemini-2.5-flash")) modelsToTry.add("gemini-2.5-flash");
+        if (!modelsToTry.contains("gemini-2.0-flash")) modelsToTry.add("gemini-2.0-flash");
+
+        int lastCode = 404;
+        String lastMsg = "";
+
+        for (int idx = 0; idx < modelsToTry.size(); idx++) {
+            String modelName = modelsToTry.get(idx);
+            String endpoint = "https://" + host + "/v1beta/models/" + modelName + ":generateContent?key=" + cleanKey;
+            HttpURLConnection conn = (HttpURLConnection) new URL(endpoint).openConnection();
+            conn.setRequestMethod("POST");
+            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+            conn.setRequestProperty("Connection", "close");
+            conn.setConnectTimeout(30000);
+            conn.setReadTimeout(60000);
+            conn.setDoOutput(true);
+
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            }
+
+            lastCode = conn.getResponseCode();
+            if (lastCode == 200) {
+                cachedWorkingModel = modelName;
+                BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = br.readLine()) != null) sb.append(line);
+                br.close();
+                conn.disconnect();
+
+                JSONObject respJson = new JSONObject(sb.toString());
+                return respJson.getJSONArray("candidates")
+                        .getJSONObject(0)
+                        .getJSONObject("content")
+                        .getJSONArray("parts")
+                        .getJSONObject(0)
+                        .getString("text");
+            }
+
+            if (lastCode == 404 && idx == modelsToTry.size() - 1) {
+                discoverLiveFlashModels(host, cleanKey, modelsToTry);
+            }
+
+            try {
+                java.io.InputStream errStream = conn.getErrorStream();
+                if (errStream != null) {
+                    BufferedReader ebr = new BufferedReader(new InputStreamReader(errStream, StandardCharsets.UTF_8));
+                    StringBuilder esb = new StringBuilder();
+                    String eline;
+                    while ((eline = ebr.readLine()) != null) esb.append(eline);
+                    ebr.close();
+                    JSONObject errObj = new JSONObject(esb.toString());
+                    JSONObject errDetail = errObj.optJSONObject("error");
+                    if (errDetail != null) {
+                        lastMsg = errDetail.optString("message", "");
+                    }
+                }
+                conn.disconnect();
+            } catch (Exception ignored) {}
+        }
+
+        throw new Exception("API Code " + lastCode + (lastMsg.isEmpty() ? "" : ": " + lastMsg));
+    }
+
+    private void discoverLiveFlashModels(String host, String cleanKey, ArrayList<String> modelsToTry) {
+        try {
+            URL listUrl = new URL("https://" + host + "/v1beta/models?key=" + cleanKey);
+            HttpURLConnection lConn = (HttpURLConnection) listUrl.openConnection();
+            lConn.setRequestMethod("GET");
+            lConn.setRequestProperty("Connection", "close");
+            lConn.setConnectTimeout(15000);
+            lConn.setReadTimeout(15000);
+            if (lConn.getResponseCode() == 200) {
+                BufferedReader lbr = new BufferedReader(new InputStreamReader(lConn.getInputStream(), StandardCharsets.UTF_8));
+                StringBuilder lsb = new StringBuilder();
+                String lline;
+                while ((lline = lbr.readLine()) != null) lsb.append(lline);
+                lbr.close();
+                JSONArray arr = new JSONObject(lsb.toString()).optJSONArray("models");
+                if (arr != null) {
+                    for (int j = 0; j < arr.length(); j++) {
+                        JSONObject mObj = arr.getJSONObject(j);
+                        String mName = mObj.optString("name", "").replace("models/", "");
+                        String rawJson = mObj.toString();
+                        if (rawJson.contains("generateContent") && mName.contains("flash") && !modelsToTry.contains(mName)) {
+                            modelsToTry.add(mName);
+                        }
+                    }
+                }
+            }
+            lConn.disconnect();
+        } catch (Exception ignored) {}
+    }
+
+    private void say(String m) {
+        isSpeaking = true;
+        stopListening();
+        h.removeCallbacks(heartbeatRunnable);
+
+        float pitch = 0.95f;
+        float rate = 0.92f;
+        String cleanText = m;
+
+        if (m.contains("(SAD)")) {
+            pitch = 0.78f;
+            rate = 0.78f;
+            cleanText = m.replace("(SAD)", "").trim();
+        } else if (m.contains("(HAPPY)")) {
+            pitch = 1.14f;
+            rate = 1.04f;
+            cleanText = m.replace("(HAPPY)", "").trim();
+        } else if (m.contains("(SOFT)")) {
+            pitch = 0.90f;
+            rate = 0.80f;
+            cleanText = m.replace("(SOFT)", "").trim();
+        } else if (m.contains("(THINK)")) {
+            pitch = 0.88f;
+            rate = 0.86f;
+            cleanText = m.replace("(THINK)", "").trim();
+        }
+
+        if (tts != null) {
+            tts.setPitch(pitch);
+            tts.setSpeechRate(rate);
+            Bundle params = new Bundle();
+            params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f);
+            tts.speak(cleanText, TextToSpeech.QUEUE_FLUSH, params, "YONUID");
+        }
+
+        startProactiveHeartbeat();
+        long fallbackDelay = Math.max(2500, cleanText.length() * 65L);
+        h.postDelayed(() -> {
+            if (isSpeaking) {
+                isSpeaking = false;
+                if (isOn) startListening();
+            }
+        }, fallbackDelay);
+    }
+
+    @Override
+    public void onDestroy() {
+        isOn = false;
+        h.removeCallbacksAndMessages(null);
+        try {
+            if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+        } catch (Exception ignored) {}
+        try {
+            if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
+        } catch (Exception ignored) {}
+        if (wm != null && floatingJerry != null) {
+            try { wm.removeView(floatingJerry); } catch (Exception ignored) {}
+        }
+        if (wm != null && liveActionBanner != null) {
+            try { wm.removeView(liveActionBanner); } catch (Exception ignored) {}
+        }
+        if (wm != null && orbsContainer != null) {
+            try { wm.removeView(orbsContainer); } catch (Exception ignored) {}
+        }
+        if (sr != null) {
+            try { sr.destroy(); } catch (Exception ignored) {}
+        }
+        if (tts != null) {
+            try { tts.shutdown(); } catch (Exception ignored) {}
+        }
+        super.onDestroy();
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+}
