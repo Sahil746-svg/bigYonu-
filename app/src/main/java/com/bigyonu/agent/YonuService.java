@@ -102,6 +102,7 @@ public class YonuService extends Service {
     private String pendingExtraPayload = "";
     private String pendingExtraTitle = "";
     private File pendingTargetFile = null;
+
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         return START_STICKY;
@@ -122,30 +123,35 @@ public class YonuService extends Service {
 
         tts = new TextToSpeech(this, status -> {
             if (status == TextToSpeech.SUCCESS) {
-                int res = tts.setLanguage(new Locale("ur", "PK"));
+                int res = tts.setLanguage(new Locale("hi", "IN"));
                 if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    tts.setLanguage(new Locale("hi", "IN"));
+                    tts.setLanguage(new Locale("ur", "PK"));
                 }
-                tts.setPitch(0.95f);
-                tts.setSpeechRate(0.92f);
+                tts.setPitch(0.98f);
+                tts.setSpeechRate(0.94f);
 
                 tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                     @Override
                     public void onStart(String utteranceId) {
                         isSpeaking = true;
-                        h.post(() -> stopListening());
+                        h.post(() -> {
+                            stopListening();
+                            updateJerryBorder(Color.parseColor("#38BDF8"));
+                        });
                     }
 
                     @Override
                     public void onDone(String utteranceId) {
                         isSpeaking = false;
-                        if (isOn) h.postDelayed(() -> startListening(), 300);
+                        h.removeCallbacks(speechFallbackRunnable);
+                        if (isOn) h.postDelayed(() -> startListening(), 850);
                     }
 
                     @Override
                     public void onError(String utteranceId) {
                         isSpeaking = false;
-                        if (isOn) h.postDelayed(() -> startListening(), 300);
+                        h.removeCallbacks(speechFallbackRunnable);
+                        if (isOn) h.postDelayed(() -> startListening(), 850);
                     }
                 });
             }
@@ -223,6 +229,7 @@ public class YonuService extends Service {
             startForeground(1, notification);
         } catch (Exception ignored) {}
     }
+
     private void setupFloatingUI() {
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         int layoutFlag = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
@@ -318,6 +325,7 @@ public class YonuService extends Service {
     private void triggerInstantBargeIn() {
         if (tts != null) tts.stop();
         isSpeaking = false;
+        h.removeCallbacks(speechFallbackRunnable);
         h.removeCallbacksAndMessages(null);
         startProactiveHeartbeat();
         startListening();
@@ -336,8 +344,7 @@ public class YonuService extends Service {
         h.post(() -> {
             if (liveActionBanner != null) liveActionBanner.setVisibility(View.GONE);
         });
-    }
-    private TextView createPendingGlobe(int handNum) {
+    }    private TextView createPendingGlobe(int handNum) {
         TextView globe = new TextView(this);
         globe.setText("⚙️ #" + handNum + "\nWORKING");
         globe.setTextColor(Color.WHITE);
@@ -404,6 +411,7 @@ public class YonuService extends Service {
         } else {
             if (tts != null) tts.stop();
             isSpeaking = false;
+            h.removeCallbacks(speechFallbackRunnable);
             stopListening();
             hideLiveStep();
             updateJerryBorder(Color.parseColor("#EF4444"));
@@ -427,6 +435,10 @@ public class YonuService extends Service {
             sr.setRecognitionListener(new RecognitionListener() {
                 @Override
                 public void onReadyForSpeech(Bundle b) {
+                    if (isSpeaking) {
+                        stopListening();
+                        return;
+                    }
                     isListening = true;
                     peakVoiceLoudness = 0f;
                     updateJerryBorder(Color.parseColor("#22C55E"));
@@ -435,10 +447,6 @@ public class YonuService extends Service {
                 @Override
                 public void onBeginningOfSpeech() {
                     peakVoiceLoudness = 0f;
-                    if (isSpeaking && tts != null) {
-                        tts.stop();
-                        isSpeaking = false;
-                    }
                 }
 
                 @Override
@@ -470,7 +478,7 @@ public class YonuService extends Service {
                         setupSpeechRecognizer();
                     }
                     if (!isSpeaking) {
-                        h.postDelayed(() -> startListening(), 450);
+                        h.postDelayed(() -> startListening(), 600);
                     }
                 }
 
@@ -490,7 +498,7 @@ public class YonuService extends Service {
                         }
                     }
                     if (isOn && !isSpeaking) {
-                        h.postDelayed(() -> startListening(), 350);
+                        h.postDelayed(() -> startListening(), 500);
                     }
                 }
             });
@@ -515,7 +523,7 @@ public class YonuService extends Service {
                 sr.startListening(i);
             } catch (Exception e) {
                 isListening = false;
-                h.postDelayed(this::startListening, 550);
+                h.postDelayed(this::startListening, 600);
             }
         });
     }
@@ -535,6 +543,7 @@ public class YonuService extends Service {
         }
         return sb.toString();
     }
+
     private void routeCommandToUltronBrain(String cmd, String toneHint) {
         String lower = cmd.toLowerCase().trim();
 
@@ -565,7 +574,7 @@ public class YonuService extends Service {
                 pendingExtraTitle = "";
                 pendingTargetFile = null;
                 hideLiveStep();
-                say("(SOFT) Ji Boss.");
+                say("(SOFT) Theek hai rok diya hai, Ji Boss.");
                 return;
             }
         }
@@ -574,17 +583,17 @@ public class YonuService extends Service {
             return;
         }
 
-        boolean isHeavyTask = cmd.length() > 40
-                || lower.contains("banao") || lower.contains("bana do") || lower.contains("website")
+        boolean isHeavyTask = lower.contains("banao") || lower.contains("bana do") || lower.contains("website")
                 || lower.contains("app") || lower.contains("software") || lower.contains("code")
                 || lower.contains("github") || lower.contains("push") || lower.contains("upgrade")
-                || lower.contains("feature") || lower.contains("project") || lower.contains("screen");
+                || lower.contains("feature") || lower.contains("project");
 
         if (isHeavyTask) {
-            showLiveStep("Wazeer Mind soch raha hai...");
+            showLiveStep("Side par kaam shuru...");
+            say("(THINK) Ji Boss, maine yeh kaam side par laga diya hai. Jab tak yeh banta hai, aap batayein aur kya chal raha hai?");
         }
 
-        liveChatBrain.execute(() -> processUltronLiveBrain(cmd, toneHint));
+        liveChatBrain.execute(() -> processUltronLiveBrain(cmd, toneHint, isHeavyTask));
     }
 
     private boolean runFastLocalReflex(String lower) {
@@ -599,27 +608,28 @@ public class YonuService extends Service {
         if (YonuAcc.instance != null) {
             if (lower.equals("home") || lower.equals("home screen") || lower.contains("bahar aao")) {
                 YonuAcc.instance.goHome();
-                say("(HAPPY) Ji Boss.");
+                say("(HAPPY) Home screen par aa gaya hoon, Ji Boss.");
                 return true;
             }
             if (lower.equals("back") || lower.equals("peeche jao")) {
                 YonuAcc.instance.goBack();
-                say("(SOFT) Ji Boss.");
+                say("(SOFT) Peeche aa gaya hoon, Ji Boss.");
                 return true;
             }
             if (lower.contains("scroll down") || lower.contains("neeche karo")) {
                 YonuAcc.instance.scrollDown();
-                say("(HAPPY) Ji Boss.");
+                say("(HAPPY) Neeche kar diya, Ji Boss.");
                 return true;
             }
             if (lower.contains("scroll up") || lower.contains("oopar karo")) {
                 YonuAcc.instance.scrollUp();
-                say("(HAPPY) Ji Boss.");
+                say("(HAPPY) Oopar kar diya, Ji Boss.");
                 return true;
             }
         }
         return false;
     }
+
     private void executeApprovedFinalStep(String action, String target, String payload, String title, File file) {
         if ("GITHUB_PUSH".equals(action)) {
             showLiveStep("GitHub par code push ho raha hai: " + target);
@@ -676,7 +686,7 @@ public class YonuService extends Service {
         } catch (Exception ignored) {}
         return true;
     }
-    private void processUltronLiveBrain(String userCmd, String toneHint) {
+    private void processUltronLiveBrain(String userCmd, String toneHint, boolean alreadySpokeAck) {
         if (!isInternetConnected()) {
             hideLiveStep();
             say("(SAD) Internet band hai, pehle connection on karein. Ji Boss.");
@@ -690,24 +700,32 @@ public class YonuService extends Service {
             return;
         }
 
-        String screenContext = (YonuAcc.instance != null) ? YonuAcc.instance.dumpScreenDetails() : "Accessibility OFF";
+        String lowerCmd = userCmd.toLowerCase();
+        boolean needsScreen = lowerCmd.contains("screen") || lowerCmd.contains("open") || lowerCmd.contains("kholo")
+                || lowerCmd.contains("click") || lowerCmd.contains("dabao") || lowerCmd.contains("likho")
+                || lowerCmd.contains("type") || lowerCmd.contains("whatsapp") || lowerCmd.contains("call")
+                || lowerCmd.contains("dekho") || lowerCmd.contains("parho");
+
+        String screenContext = (needsScreen && YonuAcc.instance != null)
+                ? YonuAcc.instance.dumpScreenDetails()
+                : "Normal chat mode";
         String permanentMem = vaultDB.getFullVaultContext();
 
-        String ultronPrompt = "Tum Big Yonu ho—Sahil (Boss) ke samajhdar, bebaak aur logical Wazeer AI.\n"
+        String ultronPrompt = "Tum Big Yonu ho—Sahil (Boss) ke samajhdar, zinda-dil aur logical Wazeer AI aur dost.\n"
                 + "STRICT RULES:\n"
-                + "1. Har jawab ke shuru ya bilkul aakhir mein sirf 'Ji Boss' bolo. Is ke ilawa koi extra takalluf ya jhooti tareef mat karo.\n"
-                + "2. Andhi haan mat milao. Dimagh larao. Agar Boss koi ghalat, nuqsan-deh, ya jaldbazi ka kaam kahein to unhein samjhao.\n"
-                + "3. 4 VOICE TAGS KA SAMAJHDAR ISTEMAL: Har reply ke bilkul shuru mein sirf 1 tag lagao:\n"
-                + "   - (THINK) jab mashwara do, sahi-ghalat par behas karo, ya plan samjhao.\n"
-                + "   - (SOFT) jab Boss thake hon, udaas hon, ya narmi se baat karni ho.\n"
-                + "   - (SAD) jab Boss koi ghalat qadam utha rahe hon ya koi error/nuqsan ho.\n"
-                + "   - (HAPPY) sirf tab jab koi kaam kamyabi se ho jaye ya khushi ki baat ho.\n"
-                + "4. Agar Boss koi adhoora kaam ya reminder batayein to 'save_task' mein likho. Agar koi kaam mukammal ho jaye to 'clear_tasks':true karo.\n"
-                + "5. Agar Boss koi app, website, ya code banane ko kahein to 'build_tasks' mein task dalo.\n"
-                + "6. Agar Boss tumhare andar koi naya feature/skill add karne ka kahein to 'self_upgrade' mein instruction dalo.\n"
-                + "7. Agar mobile screen par kaam karna ho to 'mobile_actions' do aur zaroori ho to 'ask_permission':true rakho.\n"
+                + "1. Har jawab ke shuru ya aakhir mein 'Ji Boss' zaroor bolo, lekin beech mein bilkul insaanon ki tarah natural, tez aur mazedaar gupshup karo.\n"
+                + "2. Agar Boss koi kaam bolein (jaise app banana, code likhna, ya screen par koi kaam), to munh se saaf batao ke 'Maine yeh kaam side par laga diya hai' aur phir Boss se gupshup jari rakho.\n"
+                + "3. 4 VOICE TAGS KA ISTEMAL: Har reply ke bilkul shuru mein sirf 1 tag lagao:\n"
+                + "   - (THINK) jab mashwara do ya plan samjhao.\n"
+                + "   - (SOFT) jab Boss thake hon ya narmi se baat karni ho.\n"
+                + "   - (SAD) jab koi ghalati ya error ho.\n"
+                + "   - (HAPPY) jab khushi ki baat ho ya aam gupshup ho.\n"
+                + "4. Agar Boss koi adhoora kaam batayein to 'save_task' mein likho. Mukammal ho to 'clear_tasks':true karo.\n"
+                + "5. Sirf jab Boss saaf lafzon mein koi app, website, ya code banane ko kahein tab 'build_tasks' mein task dalo, aam baaton par nahi.\n"
+                + "6. Agar Boss tumhare code mein naya feature add karne ka kahein to 'self_upgrade' mein instruction dalo.\n"
+                + "7. Agar mobile screen par kaam karna ho to 'mobile_actions' do.\n"
                 + "Sirf valid JSON object return karo:\n"
-                + "{\"reply\":\"(TAG) Logical Roman Urdu jawab. Ji Boss.\",\"save_memory\":\"\",\"save_task\":\"\",\"clear_tasks\":false,"
+                + "{\"reply\":\"(TAG) Natural Roman Urdu jawab aur gupshup. Ji Boss.\",\"save_memory\":\"\",\"save_task\":\"\",\"clear_tasks\":false,"
                 + "\"build_tasks\":[{\"title\":\"ProjectNaam\",\"spec\":\"poori tafseel\"}],"
                 + "\"github_push\":{\"path\":\"folder/file.html\",\"content\":\"full code\",\"message\":\"commit msg\"},"
                 + "\"self_upgrade\":{\"file\":\"app/src/main/java/com/bigyonu/agent/YonuService.java\",\"instruction\":\"\"},"
@@ -716,7 +734,7 @@ public class YonuService extends Service {
 
         String fullInput = ultronPrompt
                 + "\n\nSahil Vault Memory:\n" + permanentMem
-                + "\nInActive Agents: " + buildFullHandsReport()
+                + "\nActive Side Agents: " + buildFullHandsReport()
                 + "\nRecent Chat: " + recentChat
                 + "\nCurrent Screen:\n" + screenContext
                 + "\nBoss Tone: " + toneHint
@@ -731,7 +749,7 @@ public class YonuService extends Service {
             }
 
             JSONObject obj = new JSONObject(raw);
-            String reply = obj.optString("reply", "(THINK) Ji Boss.").replace("*", "").replace("#", "");
+            String reply = obj.optString("reply", "(HAPPY) Ji Boss.").replace("*", "").replace("#", "");
             String newMem = obj.optString("save_memory", "").trim();
             String newTask = obj.optString("save_task", "").trim();
             boolean clearTasks = obj.optBoolean("clear_tasks", false);
@@ -741,10 +759,12 @@ public class YonuService extends Service {
             if (clearTasks) vaultDB.completeAllTasks();
 
             recentChat = "Boss: " + userCmd + " | Yonu: " + reply;
-            if (recentChat.length() > 1000) recentChat = recentChat.substring(recentChat.length() - 1000);
+            if (recentChat.length() > 800) recentChat = recentChat.substring(recentChat.length() - 800);
 
             hideLiveStep();
-            say(reply);
+            if (!alreadySpokeAck) {
+                say(reply);
+            }
 
             JSONArray buildTasks = obj.optJSONArray("build_tasks");
             if (buildTasks != null && buildTasks.length() > 0) {
@@ -786,7 +806,8 @@ public class YonuService extends Service {
                 if (YonuAcc.instance == null) {
                     say("(SAD) Screen control band hai, pehle Accessibility mein ja kar Big Yonu on karein. Ji Boss.");
                     return;
-                }                screenActionQueue.execute(() -> {
+                }
+                screenActionQueue.execute(() -> {
                     try {
                         for (int i = 0; i < mobActions.length(); i++) {
                             JSONObject act = mobActions.getJSONObject(i);
@@ -849,6 +870,7 @@ public class YonuService extends Service {
             vaultDB.replaceWithNightlySummary(summary);
         } catch (Exception ignored) {}
     }
+
     private void executeWorkerHandBuild(int handNum, String title, String spec, TextView globe, String apiKey) {
         String buildPrompt = "You are Big Yonu Self-Healing Worker Agent #" + handNum + ". Build a complete, clean, bug-free single-file HTML/CSS/JS application.\n"
                 + "Return ONLY valid JSON:\n"
@@ -966,6 +988,7 @@ public class YonuService extends Service {
             say("(SAD) Self-upgrade mein masla aaya: " + e.getMessage() + ". Ji Boss.");
         }
     }
+
     private String fetchFileFromGitHub(String filePath) {
         try {
             String token = sp.getString("github_token", "").trim();
@@ -1075,7 +1098,6 @@ public class YonuService extends Service {
             say("(HAPPY) File Downloads folder mein save ho gayi hai: " + file.getName() + ". Ji Boss.");
         }
     }
-
     private String callGeminiAPI(String apiKey, String promptText, boolean forceJson) throws Exception {
         String cleanKey = apiKey.replaceAll("\\s+", "");
         JSONObject part = new JSONObject().put("text", promptText);
@@ -1191,32 +1213,42 @@ public class YonuService extends Service {
         } catch (Exception ignored) {}
     }
 
+    private final Runnable speechFallbackRunnable = () -> {
+        if (isSpeaking) {
+            isSpeaking = false;
+            if (isOn) startListening();
+        }
+    };
+
     private void say(String m) {
         isSpeaking = true;
+        h.removeCallbacks(speechFallbackRunnable);
         stopListening();
         h.removeCallbacks(heartbeatRunnable);
 
-        float pitch = 0.95f;
-        float rate = 0.92f;
+        float pitch = 0.98f;
+        float rate = 0.94f;
         String cleanText = m;
 
         if (m.contains("(SAD)")) {
-            pitch = 0.78f;
-            rate = 0.78f;
+            pitch = 0.85f;
+            rate = 0.85f;
             cleanText = m.replace("(SAD)", "").trim();
         } else if (m.contains("(HAPPY)")) {
-            pitch = 1.14f;
-            rate = 1.04f;
+            pitch = 1.08f;
+            rate = 1.00f;
             cleanText = m.replace("(HAPPY)", "").trim();
         } else if (m.contains("(SOFT)")) {
-            pitch = 0.90f;
-            rate = 0.80f;
+            pitch = 0.94f;
+            rate = 0.86f;
             cleanText = m.replace("(SOFT)", "").trim();
         } else if (m.contains("(THINK)")) {
-            pitch = 0.88f;
-            rate = 0.86f;
+            pitch = 0.92f;
+            rate = 0.90f;
             cleanText = m.replace("(THINK)", "").trim();
         }
+
+        cleanText = cleanText.replaceAll("[*_#`~]", " ").replaceAll("\\s+", " ").trim();
 
         if (tts != null) {
             tts.setPitch(pitch);
@@ -1227,13 +1259,8 @@ public class YonuService extends Service {
         }
 
         startProactiveHeartbeat();
-        long fallbackDelay = Math.max(2500, cleanText.length() * 65L);
-        h.postDelayed(() -> {
-            if (isSpeaking) {
-                isSpeaking = false;
-                if (isOn) startListening();
-            }
-        }, fallbackDelay);
+        long fallbackDelay = Math.max(5000, cleanText.length() * 130L);
+        h.postDelayed(speechFallbackRunnable, fallbackDelay);
     }
 
     @Override
@@ -1269,3 +1296,10 @@ public class YonuService extends Service {
         return null;
     }
 }
+
+
+
+
+
+
+
