@@ -8,6 +8,7 @@ import android.content.pm.PackageManager;
 import android.graphics.Path;
 import android.graphics.Rect;
 import android.os.Bundle;
+import android.util.DisplayMetrics;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 
@@ -37,18 +38,44 @@ public class YonuAcc extends AccessibilityService {
         super.onDestroy();
         instance = null;
     }
-
     public String dumpScreenDetails() {
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) return "Screen empty or locked.";
+
+        if (isSensitiveScreen(root)) {
+            return "Screen locked for privacy.";
+        }
+
         StringBuilder sb = new StringBuilder();
         traverseNode(root, sb, 0);
         String res = sb.toString();
         return res.length() > 3500 ? res.substring(0, 3500) : res;
     }
 
+    private boolean isSensitiveScreen(AccessibilityNodeInfo root) {
+        if (root.getPackageName() != null) {
+            String pkg = root.getPackageName().toString().toLowerCase();
+            if (pkg.contains("bank") || pkg.contains("easypaisa") || pkg.contains("jazzcash")
+                    || pkg.contains("upaisa") || pkg.contains("sadapay") || pkg.contains("nayapay")
+                    || pkg.contains("wallet") || pkg.contains("authenticator")) {
+                return true;
+            }
+        }
+        return containsPasswordField(root, 0);
+    }
+
+    private boolean containsPasswordField(AccessibilityNodeInfo node, int depth) {
+        if (node == null || depth > 12) return false;
+        if (node.isPassword()) return true;
+        for (int i = 0; i < node.getChildCount(); i++) {
+            if (containsPasswordField(node.getChild(i), depth + 1)) return true;
+        }
+        return false;
+    }
     private void traverseNode(AccessibilityNodeInfo node, StringBuilder sb, int depth) {
         if (node == null || depth > 18) return;
+        if (node.isPassword()) return;
+
         CharSequence text = node.getText();
         CharSequence desc = node.getContentDescription();
         boolean clickable = node.isClickable();
@@ -66,15 +93,15 @@ public class YonuAcc extends AccessibilityService {
             if (cx > 0 && cy > 0) {
                 sb.append("[")
                   .append(editable ? "INPUT" : (clickable ? "BTN" : "TXT"))
-                  .append(": '").append(label.replace("\n", " ")).append("' @(")
+                  .append(": ").append(label.replace("\n", " ")).append(" @(")
                   .append(cx).append(",").append(cy).append(")]\n");
             }
         }
+
         for (int i = 0; i < node.getChildCount(); i++) {
             traverseNode(node.getChild(i), sb, depth + 1);
         }
     }
-
     public boolean clickByText(String targetText) {
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null || targetText == null) return false;
@@ -114,7 +141,9 @@ public class YonuAcc extends AccessibilityService {
             guard++;
         }
         return false;
-    }    public boolean typeFast(String textToType) {
+    }
+
+    public boolean typeFast(String textToType) {
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) return false;
         AccessibilityNodeInfo input = findEditableNode(root);
@@ -123,6 +152,23 @@ public class YonuAcc extends AccessibilityService {
             Bundle args = new Bundle();
             args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, textToType);
             return input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+        }
+        return false;
+    }
+
+    public boolean typeByHint(String hintOrLabel, String textToType) {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return false;
+        if (hintOrLabel == null || hintOrLabel.trim().isEmpty()) {
+            return typeFast(textToType);
+        }
+        AccessibilityNodeInfo targetInput = findEditableByHint(root, hintOrLabel.toLowerCase().trim());
+        if (targetInput == null) targetInput = findEditableNode(root);
+        if (targetInput != null) {
+            targetInput.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+            Bundle args = new Bundle();
+            args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, textToType);
+            return targetInput.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
         }
         return false;
     }
@@ -141,6 +187,24 @@ public class YonuAcc extends AccessibilityService {
         return null;
     }
 
+    private AccessibilityNodeInfo findEditableByHint(AccessibilityNodeInfo node, String lowerHint) {
+        if (node == null) return null;
+        if (node.isEditable()) {
+            CharSequence t = node.getText();
+            CharSequence d = node.getContentDescription();
+            CharSequence h = android.os.Build.VERSION.SDK_INT >= 26 ? node.getHintText() : null;
+            if ((t != null && t.toString().toLowerCase().contains(lowerHint))
+                    || (d != null && d.toString().toLowerCase().contains(lowerHint))
+                    || (h != null && h.toString().toLowerCase().contains(lowerHint))) {
+                return node;
+            }
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo res = findEditableByHint(node.getChild(i), lowerHint);
+            if (res != null) return res;
+        }
+        return null;
+    }
     public boolean tapAt(int x, int y) {
         if (x <= 0 || y <= 0) return false;
         Path p = new Path();
@@ -172,21 +236,28 @@ public class YonuAcc extends AccessibilityService {
     }
 
     public void scrollDown() {
-        swipeGesture(540, 1600, 540, 500, 350);
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int cx = dm.widthPixels / 2;
+        swipeGesture(cx, (int) (dm.heightPixels * 0.78), cx, (int) (dm.heightPixels * 0.25), 350);
     }
 
     public void scrollUp() {
-        swipeGesture(540, 500, 540, 1600, 350);
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int cx = dm.widthPixels / 2;
+        swipeGesture(cx, (int) (dm.heightPixels * 0.25), cx, (int) (dm.heightPixels * 0.78), 350);
     }
 
     public void swipeLeft() {
-        swipeGesture(900, 1000, 150, 1000, 300);
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int cy = dm.heightPixels / 2;
+        swipeGesture((int) (dm.widthPixels * 0.85), cy, (int) (dm.widthPixels * 0.15), cy, 300);
     }
 
     public void swipeRight() {
-        swipeGesture(150, 1000, 900, 1000, 300);
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int cy = dm.heightPixels / 2;
+        swipeGesture((int) (dm.widthPixels * 0.15), cy, (int) (dm.widthPixels * 0.85), cy, 300);
     }
-
     public void goBack() {
         performGlobalAction(GLOBAL_ACTION_BACK);
     }
@@ -222,4 +293,3 @@ public class YonuAcc extends AccessibilityService {
         return false;
     }
 }
-
