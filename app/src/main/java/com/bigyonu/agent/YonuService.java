@@ -47,7 +47,6 @@ import org.json.JSONObject;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
-import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
@@ -64,7 +63,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class YonuService extends Service {
 
     private static final String LOCKED_GEMINI_MODEL = "gemini-2.5-flash-lite";
-    private static String cachedWorkingModel = "";
+    private String cachedWorkingModel = "";
+    private static final long HEARTBEAT_INTERVAL_MS = 30L * 60L * 1000L;
 
     private WindowManager wm;
     private ImageView floatingJerry;
@@ -79,9 +79,11 @@ public class YonuService extends Service {
     private WifiManager.WifiLock wifiLock;
     private final Handler h = new Handler(Looper.getMainLooper());
     private SharedPreferences sp;
+    private SahilVaultDB vaultDB;
 
     private final ExecutorService liveChatBrain = Executors.newSingleThreadExecutor();
     private final ExecutorService tenHandsPool = Executors.newFixedThreadPool(10);
+    private final ExecutorService screenActionQueue = Executors.newSingleThreadExecutor();
 
     private boolean isOn = false;
     private boolean isSpeaking = false;
@@ -100,11 +102,11 @@ public class YonuService extends Service {
     private String pendingExtraPayload = "";
     private String pendingExtraTitle = "";
     private File pendingTargetFile = null;
-
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         return START_STICKY;
     }
+
     @Override
     public void onCreate() {
         super.onCreate();
@@ -114,6 +116,8 @@ public class YonuService extends Service {
         startSafeForeground();
         acquireSafeLocks();
         sp = getSharedPreferences("YonuBrainVault", MODE_PRIVATE);
+        vaultDB = new SahilVaultDB(this);
+        migrateOldMemoryIfNeeded();
         audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
 
         tts = new TextToSpeech(this, status -> {
@@ -122,8 +126,8 @@ public class YonuService extends Service {
                 if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
                     tts.setLanguage(new Locale("hi", "IN"));
                 }
-                tts.setPitch(0.98f);
-                tts.setSpeechRate(0.95f);
+                tts.setPitch(0.95f);
+                tts.setSpeechRate(0.92f);
 
                 tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                     @Override
@@ -135,13 +139,13 @@ public class YonuService extends Service {
                     @Override
                     public void onDone(String utteranceId) {
                         isSpeaking = false;
-                        if (isOn) h.postDelayed(() -> startListening(), 350);
+                        if (isOn) h.postDelayed(() -> startListening(), 300);
                     }
 
                     @Override
                     public void onError(String utteranceId) {
                         isSpeaking = false;
-                        if (isOn) h.postDelayed(() -> startListening(), 350);
+                        if (isOn) h.postDelayed(() -> startListening(), 300);
                     }
                 });
             }
@@ -149,8 +153,37 @@ public class YonuService extends Service {
 
         setupFloatingUI();
         setupSpeechRecognizer();
+        startProactiveHeartbeat();
     }
 
+    private void migrateOldMemoryIfNeeded() {
+        String oldMem = sp.getString("ultron_memory", "");
+        if (!oldMem.isEmpty() && !sp.getBoolean("vault_migrated", false)) {
+            vaultDB.saveMemory(oldMem);
+            sp.edit().putBoolean("vault_migrated", true).apply();
+        }
+    }
+
+    private final Runnable heartbeatRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (isOn && !isSpeaking) {
+                String pendingTask = vaultDB.getPendingTaskAlert();
+                if (pendingTask != null) {
+                    say("(THINK) Ji Boss, yeh kaam abhi baqi hai: " + pendingTask + ". Ji Boss.");
+                }
+                if (vaultDB.getRawMemoryCount() >= 25) {
+                    liveChatBrain.execute(() -> runNightlyMemoryCompression());
+                }
+            }
+            h.postDelayed(this, HEARTBEAT_INTERVAL_MS);
+        }
+    };
+
+    private void startProactiveHeartbeat() {
+        h.removeCallbacks(heartbeatRunnable);
+        h.postDelayed(heartbeatRunnable, HEARTBEAT_INTERVAL_MS);
+    }
     private void acquireSafeLocks() {
         try {
             PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
@@ -182,13 +215,14 @@ public class YonuService extends Service {
 
             Notification notification = builder
                     .setContentTitle("Big Yonu Ultron Mastermind")
-                    .setContentText("Zero-Timeout AI + 10 Parallel Hands Active")
+                    .setContentText("Wazeer Mind + 30-Min Heartbeat Active")
                     .setSmallIcon(R.drawable.image_39086718)
                     .build();
 
             startForeground(1, notification);
         } catch (Exception ignored) {}
     }
+
     private void setupFloatingUI() {
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         int layoutFlag = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
@@ -215,7 +249,7 @@ public class YonuService extends Service {
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
                 PixelFormat.TRANSLUCENT);
         bannerParams.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-        bannerParams.y = 95;
+        bannerParams.y = 85;
         try { wm.addView(liveActionBanner, bannerParams); } catch (Exception ignored) {}
 
         floatingJerry = new ImageView(this);
@@ -253,7 +287,11 @@ public class YonuService extends Service {
                     return true;
                 case MotionEvent.ACTION_UP:
                     if (Math.abs(event.getRawX() - initialTouchX) < 12 && Math.abs(event.getRawY() - initialTouchY) < 12) {
-                        togglePower();
+                        if (isOn && isSpeaking) {
+                            triggerInstantBargeIn();
+                        } else {
+                            togglePower();
+                        }
                     }
                     return true;
             }
@@ -276,6 +314,14 @@ public class YonuService extends Service {
         orbsParams.y = 240;
         try { wm.addView(orbsContainer, orbsParams); } catch (Exception ignored) {}
     }
+
+    private void triggerInstantBargeIn() {
+        if (tts != null) tts.stop();
+        isSpeaking = false;
+        h.removeCallbacksAndMessages(null);
+        startProactiveHeartbeat();
+        startListening();
+    }
     private void showLiveStep(String stepText) {
         h.post(() -> {
             if (liveActionBanner != null) {
@@ -293,7 +339,7 @@ public class YonuService extends Service {
 
     private TextView createPendingGlobe(int handNum) {
         TextView globe = new TextView(this);
-        globe.setText("⚙️ #" + handNum + "\nWORKING");
+        globe.setText("⚡ #" + handNum + "\nWORKING");
         globe.setTextColor(Color.WHITE);
         globe.setTextSize(9);
         globe.setTypeface(null, Typeface.BOLD);
@@ -354,7 +400,7 @@ public class YonuService extends Service {
         isOn = !isOn;
         if (isOn) {
             updateJerryBorder(Color.parseColor("#22C55E"));
-            say("(HAPPY) Ji Sahil, Yonu haazir hai.");
+            say("(HAPPY) Ji Boss.");
         } else {
             if (tts != null) tts.stop();
             isSpeaking = false;
@@ -372,6 +418,7 @@ public class YonuService extends Service {
             }
         });
     }
+
     private void setupSpeechRecognizer() {
         try {
             if (sr != null) {
@@ -389,6 +436,10 @@ public class YonuService extends Service {
                 @Override
                 public void onBeginningOfSpeech() {
                     peakVoiceLoudness = 0f;
+                    if (isSpeaking && tts != null) {
+                        tts.stop();
+                        isSpeaking = false;
+                    }
                 }
 
                 @Override
@@ -398,8 +449,7 @@ public class YonuService extends Service {
                     }
                 }
 
-                @Override
-                public void onBufferReceived(byte[] b) {}
+                @Override public void onBufferReceived(byte[] b) {}
 
                 @Override
                 public void onEndOfSpeech() {
@@ -407,11 +457,8 @@ public class YonuService extends Service {
                     updateJerryBorder(Color.parseColor("#F59E0B"));
                 }
 
-                @Override
-                public void onPartialResults(Bundle b) {}
-
-                @Override
-                public void onEvent(int i, Bundle b) {}
+                @Override public void onPartialResults(Bundle b) {}
+                @Override public void onEvent(int i, Bundle b) {}
 
                 @Override
                 public void onError(int e) {
@@ -424,7 +471,7 @@ public class YonuService extends Service {
                         setupSpeechRecognizer();
                     }
                     if (!isSpeaking) {
-                        h.postDelayed(() -> startListening(), 500);
+                        h.postDelayed(() -> startListening(), 450);
                     }
                 }
 
@@ -436,21 +483,20 @@ public class YonuService extends Service {
                     if (m != null && !m.isEmpty()) {
                         String userSaid = m.get(0).trim();
                         if (userSaid.length() > 1) {
-                            String toneHint = (peakVoiceLoudness > 8.5f) ? " (TONE: Boss tez/gusse mein bol rahe hain)"
-                                    : (peakVoiceLoudness < 4.5f) ? " (TONE: Boss bohot dheeme/soft bol rahe hain)"
-                                    : " (TONE: Boss pyaar/normal andaaz mein bol rahe hain)";
+                            String toneHint = (peakVoiceLoudness > 8.5f) ? "(TONE: Boss tez/gusse mein bol rahe hain)"
+                                    : (peakVoiceLoudness < 4.5f) ? "(TONE: Boss dheeme/soft bol rahe hain)"
+                                    : "(TONE: Boss normal andaaz mein bol rahe hain)";
                             routeCommandToUltronBrain(userSaid, toneHint);
                             return;
                         }
                     }
                     if (isOn && !isSpeaking) {
-                        h.postDelayed(() -> startListening(), 400);
+                        h.postDelayed(() -> startListening(), 350);
                     }
                 }
             });
         } catch (Exception ignored) {}
     }
-
     private void startListening() {
         if (!isOn || isSpeaking || isListening) return;
         isListening = true;
@@ -469,7 +515,7 @@ public class YonuService extends Service {
                 sr.startListening(i);
             } catch (Exception e) {
                 isListening = false;
-                h.postDelayed(this::startListening, 600);
+                h.postDelayed(this::startListening, 550);
             }
         });
     }
@@ -489,6 +535,7 @@ public class YonuService extends Service {
         }
         return sb.toString();
     }
+
     private void routeCommandToUltronBrain(String cmd, String toneHint) {
         String lower = cmd.toLowerCase().trim();
 
@@ -519,7 +566,7 @@ public class YonuService extends Service {
                 pendingExtraTitle = "";
                 pendingTargetFile = null;
                 hideLiveStep();
-                say("(SOFT) Theek hai Boss, Master Vault ne aakhri qadam rok diya hai. Agla hukam sunao.");
+                say("(SOFT) Ji Boss.");
                 return;
             }
         }
@@ -535,48 +582,46 @@ public class YonuService extends Service {
                 || lower.contains("feature") || lower.contains("project") || lower.contains("screen");
 
         if (isHeavyTask) {
-            showLiveStep("Ultron Deep Brain soch raha hai...");
+            showLiveStep("Wazeer Mind soch raha hai...");
         }
 
-        liveChatBrain.execute(() -> processUltronLiveBrain(cmd + toneHint));
+        liveChatBrain.execute(() -> processUltronLiveBrain(cmd, toneHint));
     }
 
     private boolean runFastLocalReflex(String lower) {
         if (YonuAcc.instance != null) {
             if (lower.equals("home") || lower.equals("home screen") || lower.contains("bahar aao")) {
                 YonuAcc.instance.goHome();
-                say("(HAPPY) Home screen par aa gaye Boss.");
+                say("(HAPPY) Ji Boss.");
                 return true;
             }
             if (lower.equals("back") || lower.equals("peeche jao")) {
                 YonuAcc.instance.goBack();
-                say("(SOFT) Peeche kar diya Boss.");
+                say("(SOFT) Ji Boss.");
                 return true;
             }
             if (lower.contains("scroll down") || lower.contains("neeche karo")) {
                 YonuAcc.instance.scrollDown();
-                say("(HAPPY) Neeche scroll kar diya.");
+                say("(HAPPY) Ji Boss.");
                 return true;
             }
             if (lower.contains("scroll up") || lower.contains("oopar karo")) {
                 YonuAcc.instance.scrollUp();
-                say("(HAPPY) Oopar scroll kar diya.");
+                say("(HAPPY) Ji Boss.");
                 return true;
             }
         }
         return false;
-    }
-
-    private void executeApprovedFinalStep(String action, String target, String payload, String title, File file) {
+    }    private void executeApprovedFinalStep(String action, String target, String payload, String title, File file) {
         if ("GITHUB_PUSH".equals(action)) {
             showLiveStep("GitHub par code push ho raha hai: " + target);
             tenHandsPool.execute(() -> {
                 boolean ok = pushFileToGitHub(target, payload, title);
                 hideLiveStep();
                 if (ok) {
-                    say("(HAPPY) Boss, GitHub par " + target + " kamyabi se push ho gaya hai. GitHub Actions ab naya build tayyar kar raha hai.");
+                    say("(HAPPY) Ji Boss.");
                 } else {
-                    say("(SAD) Boss, GitHub push mein masla aaya. Check karein ke app mein GitHub Token mehfooz hai ya nahi.");
+                    say("(SAD) GitHub push mein masla aaya, token check karein. Ji Boss.");
                 }
             });
             return;
@@ -585,16 +630,16 @@ public class YonuService extends Service {
         if ("INSTALL_OR_OPEN".equals(action) && file != null) {
             showLiveStep("Open kar raha hoon: " + file.getName());
             openGeneratedFile(file);
-            say("(HAPPY) Boss, file khol di hai. Kya agla kaam shuru karoon?");
-            h.postDelayed(this::hideLiveStep, 2500);
+            say("(HAPPY) Ji Boss.");
+            h.postDelayed(this::hideLiveStep, 2000);
             return;
         }
 
         if ("DELETE_FILE".equals(action) && file != null) {
             showLiveStep("Delete kar raha hoon: " + file.getName());
             if (file.exists()) file.delete();
-            say("(SOFT) Boss, file delete kar di hai. Agla hukam sunao.");
-            h.postDelayed(this::hideLiveStep, 2500);
+            say("(SOFT) Ji Boss.");
+            h.postDelayed(this::hideLiveStep, 2000);
             return;
         }
 
@@ -608,10 +653,11 @@ public class YonuService extends Service {
                 callIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 startActivity(callIntent);
             }
-            say("(HAPPY) Boss, yeh qadam mukammal ho gaya hai. Agla hukam sunao.");
-            h.postDelayed(this::hideLiveStep, 2500);
+            say("(HAPPY) Ji Boss.");
+            h.postDelayed(this::hideLiveStep, 2000);
         }
     }
+
     private boolean isInternetConnected() {
         try {
             ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
@@ -622,50 +668,50 @@ public class YonuService extends Service {
         } catch (Exception ignored) {}
         return true;
     }
-
-    private void processUltronLiveBrain(String userCmd) {
+    private void processUltronLiveBrain(String userCmd, String toneHint) {
         if (!isInternetConnected()) {
             hideLiveStep();
-            say("(SAD) Boss, phone ka internet ya hotspot connection band hai. Pehle connection on karein.");
+            say("(SAD) Internet band hai, pehle connection on karein. Ji Boss.");
             return;
         }
 
         String apiKey = sp.getString("gemini_key", "").trim();
         if (apiKey.isEmpty()) {
             hideLiveStep();
-            say("(SAD) Boss, pehle app mein apni Gemini API key mehfooz karein.");
+            say("(SAD) App mein Gemini API key save karein. Ji Boss.");
             return;
         }
 
         String screenContext = (YonuAcc.instance != null) ? YonuAcc.instance.dumpScreenDetails() : "Accessibility OFF";
-        String permanentMem = sp.getString("ultron_memory", "");
+        String permanentMem = vaultDB.getFullVaultContext();
 
-        String ultronPrompt = "Tum Big Yonu ho-Sahil (Boss) ke natural, logical aur Self-Evolving AI Ultron.\n"
-                + "1. Kabhi robot ya gulam ki tarah andhi haan mat milao. Insaan se ghalti ho sakti hai, isliye agar Boss ki baat mein koi kami ya risk ho toh logical tareeqay se samjhao.\n"
-                + "2. Bilkul ek asli insaan aur Ultron ki tarah natural, gehri soch aur saaf Roman Urdu mein baat karo.\n"
-                + "3. Har jawab chota, tez aur to-the-point rakho, aur har kaam ke end par Boss se aglay step ki confirmation lo.\n"
-                + "4. EMOTION RULE: Boss ke TONE hint aur alfaaz ko dekho. Har 'reply' ke bilkul shuru mein in 4 tags mein se sirf EK tag lagao: "
-                + "(SAD) agar Boss gusse/tez awaaz mein hain toh udaas aur naraaz hokar narmi se bolo, "
-                + "(HAPPY) agar Boss pyaar ya khushi se baat karein toh hans kar khush-mizaji se bolo, "
-                + "(SOFT) agar Boss dheemi/soft awaaz mein hain toh bilkul soft aur naram lehje mein bolo, "
-                + "(THINK) agar koi software, app, code ya gehri baat samjhani ho.\n"
-                + "5. Agar Boss koi website, app code, software ya project banane ko kahein toh 'build_tasks' mein task daalo.\n"
-                + "6. Agar Boss GitHub par koi nayi file/code push karne ko kahein toh 'github_push' mein path, content aur commit message daalo.\n"
-                + "7. Agar Boss tumhare apne andar (Yonu app mein) koi naya feature add karne ya khud ko upgrade karne ko kahein toh 'self_upgrade' mein file path aur feature ki tafseel daalo.\n"
-                + "8. Agar mobile screen par kaam karna ho toh 'mobile_actions' do aur 'ask_permission':true rakho.\n"
+        String ultronPrompt = "Tum Big Yonu ho—Sahil (Boss) ke samajhdar, bebaak aur logical Wazeer AI.\n"
+                + "STRICT RULES:\n"
+                + "1. Har jawab ke shuru ya bilkul aakhir mein sirf 'Ji Boss' bolo. Is ke ilawa koi extra takalluf ya jumla (jaise 'agla hukam sunao') KABHI mat bolo.\n"
+                + "2. Andhi haan mat milao. Dimagh larao: agar Boss koi ghalat, nuqsan-deh, ya jaldbazi ka kaam kahein to saaf logic se samjhao ke sahi kya hai aur ghalat kya, aur Order Lock lagao.\n"
+                + "3. 4 VOICE TAGS KA SAMAJHDAR ISTEMAL: Har reply ke bilkul shuru mein sirf 1 tag lagao:\n"
+                + "   - (THINK) jab mashwara do, sahi-ghalat par behas karo, ya plan samjhao.\n"
+                + "   - (SOFT) jab Boss thake hon, udaas hon, ya narmi se baat karni ho.\n"
+                + "   - (SAD) jab Boss koi ghalat qadam utha rahe hon ya koi error/nuqsan ho.\n"
+                + "   - (HAPPY) sirf tab jab koi kaam kamyabi se ho jaye ya khushi ki baat ho.\n"
+                + "4. Agar Boss koi adhoora kaam ya reminder batayein to 'save_task' mein likho. Agar koi kaam mukammal ho jaye to 'clear_tasks':true karo.\n"
+                + "5. Agar Boss koi app, website, ya code banane ko kahein to 'build_tasks' mein task dalo.\n"
+                + "6. Agar Boss tumhare andar koi naya feature/skill add karne ka kahein to 'self_upgrade' mein instruction likho.\n"
+                + "7. Agar mobile screen par kaam karna ho to 'mobile_actions' do aur zaroori ho to 'ask_permission':true rakho.\n"
                 + "Sirf valid JSON object return karo:\n"
-                + "{\"reply\":\"(TAG) Natural logical Roman Urdu jawab\",\"save_memory\":\"\","
+                + "{\"reply\":\"(TAG) Logical Roman Urdu jawab. Ji Boss.\",\"save_memory\":\"\",\"save_task\":\"\",\"clear_tasks\":false,"
                 + "\"build_tasks\":[{\"title\":\"ProjectNaam\",\"spec\":\"poori tafseel\"}],"
                 + "\"github_push\":{\"path\":\"folder/file.html\",\"content\":\"full code\",\"message\":\"commit msg\"},"
-                + "\"self_upgrade\":{\"file\":\"app/src/main/java/com/bigyonu/agent/YonuService.java\",\"instruction\":\"naya feature\"},"
-                + "\"mobile_actions\":[{\"type\":\"OPEN_APP|CLICK|TAP|TYPE|CLEAR|SCROLL_DOWN|SCROLL_UP|BACK|HOME\",\"val\":\"text\",\"x\":0,\"y\":0,\"live_lbl\":\"step\"}],"
-                + "\"ask_permission\":false,\"perm_action\":\"CLICK_TEXT|CALL\",\"perm_target\":\"Send\",\"permission_question\":\"kya bhej doon?\"}\n";
+                + "\"self_upgrade\":{\"file\":\"app/src/main/java/com/bigyonu/agent/YonuService.java\",\"instruction\":\"\"},"
+                + "\"mobile_actions\":[{\"type\":\"OPEN_APP|CLICK|TAP|TYPE|TYPE_HINT|CLEAR|SCROLL_DOWN|SCROLL_UP|BACK|HOME\",\"val\":\"\",\"hint\":\"\",\"x\":0,\"y\":0,\"live_lbl\":\"\"}],"
+                + "\"ask_permission\":false,\"perm_action\":\"CLICK_TEXT|CALL\",\"perm_target\":\"Send\",\"perm_question\":\"\"}";
 
         String fullInput = ultronPrompt
-                + "\nInMemory: " + permanentMem
+                + "\n\nSahil Vault Memory:\n" + permanentMem
                 + "\nActive Agents: " + buildFullHandsReport()
                 + "\nRecent Chat: " + recentChat
-                + "\nCurrent Screen: " + screenContext
+                + "\nCurrent Screen:\n" + screenContext
+                + "\nBoss Tone: " + toneHint
                 + "\nBoss Said: " + userCmd;
         try {
             String raw = callGeminiAPI(apiKey, fullInput, true).trim();
@@ -676,14 +722,14 @@ public class YonuService extends Service {
             }
 
             JSONObject obj = new JSONObject(raw);
-            String reply = obj.optString("reply", "(HAPPY) Ji Boss, hukam.").replace("*", "").replace("#", "");
+            String reply = obj.optString("reply", "(THINK) Ji Boss.").replace("*", "").replace("#", "");
             String newMem = obj.optString("save_memory", "").trim();
+            String newTask = obj.optString("save_task", "").trim();
+            boolean clearTasks = obj.optBoolean("clear_tasks", false);
 
-            if (!newMem.isEmpty()) {
-                String updatedMem = permanentMem + " | " + newMem;
-                if (updatedMem.length() > 2500) updatedMem = updatedMem.substring(updatedMem.length() - 2500);
-                sp.edit().putString("ultron_memory", updatedMem).apply();
-            }
+            if (!newMem.isEmpty()) vaultDB.saveMemory(newMem);
+            if (!newTask.isEmpty()) vaultDB.addTask(newTask);
+            if (clearTasks) vaultDB.completeAllTasks();
 
             recentChat = "Boss: " + userCmd + " | Yonu: " + reply;
             if (recentChat.length() > 1000) recentChat = recentChat.substring(recentChat.length() - 1000);
@@ -723,22 +769,23 @@ public class YonuService extends Service {
                 pendingExtraPayload = ghPush.optString("content", "");
                 pendingExtraTitle = ghPush.optString("message", "Auto-update by Big Yonu");
                 showLiveStep("Vault Lock: GitHub Push Ijazat (" + pendingActionTarget + ")");
-                say("(THINK) Boss, " + pendingActionTarget + " ka code tayyar hai. Kya main isay GitHub par push kar doon?");
+                say("(THINK) " + pendingActionTarget + " ka code tayyar hai, kya GitHub par push kar doon? Ji Boss.");
             }
 
             JSONArray mobActions = obj.optJSONArray("mobile_actions");
             if (mobActions != null && mobActions.length() > 0) {
                 if (YonuAcc.instance == null) {
-                    say("(SAD) Boss, screen control band hai. Pehle Accessibility mein ja kar Big Yonu on karein.");
+                    say("(SAD) Screen control band hai, pehle Accessibility mein ja kar Big Yonu on karein. Ji Boss.");
                     return;
                 }
 
-                tenHandsPool.execute(() -> {
+                screenActionQueue.execute(() -> {
                     try {
                         for (int i = 0; i < mobActions.length(); i++) {
                             JSONObject act = mobActions.getJSONObject(i);
                             String type = act.optString("type", "");
                             String val = act.optString("val", "");
+                            String hint = act.optString("hint", "");
                             String liveLbl = act.optString("live_lbl", type + ": " + val);
                             int x = act.optInt("x", 0);
                             int y = act.optInt("y", 0);
@@ -749,18 +796,19 @@ public class YonuService extends Service {
                             else if ("CLICK".equals(type)) YonuAcc.instance.clickByText(val);
                             else if ("TAP".equals(type)) YonuAcc.instance.tapAt(x, y);
                             else if ("TYPE".equals(type)) YonuAcc.instance.typeFast(val);
+                            else if ("TYPE_HINT".equals(type)) YonuAcc.instance.typeByHint(hint, val);
                             else if ("CLEAR".equals(type)) YonuAcc.instance.clearText();
                             else if ("SCROLL_DOWN".equals(type)) YonuAcc.instance.scrollDown();
                             else if ("SCROLL_UP".equals(type)) YonuAcc.instance.scrollUp();
                             else if ("BACK".equals(type)) YonuAcc.instance.goBack();
                             else if ("HOME".equals(type)) YonuAcc.instance.goHome();
-                            Thread.sleep(700);
+                            Thread.sleep(650);
                         }
 
                         if (obj.optBoolean("ask_permission", true)) {
                             pendingActionType = obj.optString("perm_action", "CLICK_TEXT");
                             pendingActionTarget = obj.optString("perm_target", "Send");
-                            String q = obj.optString("permission_question", "(THINK) Boss, sab tayyar hai, kya aakhri button daba doon?");
+                            String q = obj.optString("perm_question", "(THINK) Sab tayyar hai, kya aakhri button daba doon? Ji Boss.");
                             showLiveStep("Vault Lock: " + pendingActionTarget);
                             say(q);
                         } else {
@@ -768,22 +816,34 @@ public class YonuService extends Service {
                         }
                     } catch (Exception e) {
                         hideLiveStep();
-                        say("(SAD) Boss, screen control mein masla aaya: " + e.getMessage());
+                        say("(SAD) Screen control mein masla aaya: " + e.getMessage() + ". Ji Boss.");
                     }
                 });
             }
+
         } catch (Exception e) {
             hideLiveStep();
             String err = (e.getMessage() != null) ? e.getMessage() : "Unknown";
             if (err.toLowerCase().contains("timeout") || err.toLowerCase().contains("timed out")) {
-                say("(SAD) Boss, Google server se jawab der se aa raha hai. Apne phone ki Battery setting mein Big Yonu ko Unrestricted karein ya ek baar data refresh karein.");
+                say("(SAD) Google server se jawab der se aa raha hai. Ji Boss.");
             } else {
-                say("(SAD) Boss, rabte mein masla aaya: " + err);
+                say("(SAD) Rabte mein masla aaya: " + err + ". Ji Boss.");
             }
         }
     }
+    private void runNightlyMemoryCompression() {
+        try {
+            String apiKey = sp.getString("gemini_key", "").trim();
+            if (apiKey.isEmpty()) return;
+            String rawMem = vaultDB.getFullVaultContext();
+            String prompt = "Neeche di gayi Sahil (Boss) ki saari yaadon aur baaton ko sirf 8 ahem aur mukhtasir points mein compress karo taake koi ahem baat zaya na ho:\n\n" + rawMem;
+            String summary = callGeminiAPI(apiKey, prompt, false);
+            vaultDB.replaceWithNightlySummary(summary);
+        } catch (Exception ignored) {}
+    }
+
     private void executeWorkerHandBuild(int handNum, String title, String spec, TextView globe, String apiKey) {
-        String buildPrompt = "You are Big Yonu Self-Healing Worker Agent #" + handNum + ". Build a complete, clean, bug-free working application/software/website.\n"
+        String buildPrompt = "You are Big Yonu Self-Healing Worker Agent #" + handNum + ". Build a complete, clean, bug-free single-file HTML/CSS/JS app or code.\n"
                 + "Return ONLY valid JSON:\n"
                 + "{\"filename\":\"yonu_agent_" + handNum + ".html\",\"code\":\"...\"}";
 
@@ -801,7 +861,7 @@ public class YonuService extends Service {
 
                 String promptToSend = (attempt == 1)
                         ? buildPrompt + "\nTask: " + title + " - " + spec
-                        : buildPrompt + "\nTask: " + title + " - " + spec + "\nPrevious error: " + lastError + ". Fix it completely.";
+                        : buildPrompt + "\nTask: " + title + " - " + spec + "\nPrevious error: " + lastError + ". Fix it.";
 
                 String raw = callGeminiAPI(apiKey, promptToSend, true).trim();
                 int firstBrace = raw.indexOf("{");
@@ -820,16 +880,14 @@ public class YonuService extends Service {
                 if (saved != null) {
                     handsMemory.put(handNum, "COMPLETE - " + title + " (" + fileName + ")");
                     completedFiles.put(handNum, saved);
-
-                    String oldMem = sp.getString("ultron_memory", "");
-                    sp.edit().putString("ultron_memory", oldMem + " | Agent #" + handNum + " (" + title + ") built").apply();
+                    vaultDB.saveMemory("Agent #" + handNum + " (" + title + ") built: " + fileName);
 
                     pendingActionType = "INSTALL_OR_OPEN";
                     pendingTargetFile = saved;
 
                     hideLiveStep();
                     markGlobeComplete(handNum, globe, () -> openGeneratedFile(saved));
-                    say("(HAPPY) Boss, side par Agent " + handNum + " ne " + title + " mukammal kar diya hai. Kya main isay khol doon?");
+                    say("(HAPPY) Side par Agent " + handNum + " ne " + title + " mukammal kar diya hai, kya main ise khol doon? Ji Boss.");
                     return;
                 } else {
                     throw new Exception("Storage permission error");
@@ -842,8 +900,9 @@ public class YonuService extends Service {
         handsMemory.put(handNum, "FAILED - " + lastError);
         hideLiveStep();
         h.post(() -> { if (globe != null) globe.setText("⚠️ #" + handNum + "\nERROR"); });
-        say("(SAD) Boss, Agent " + handNum + " ne khud error hal karne ki koshish ki lekin yeh masla aaya: " + lastError);
+        say("(SAD) Agent " + handNum + " ne khud error hal karne ki koshish ki lekin yeh masla aaya: " + lastError + ". Ji Boss.");
     }
+
     private void executeSelfUpgradeInGlobe(int handNum, String targetFile, String instruction, TextView globe, String apiKey) {
         try {
             showLiveStep("Agent #" + handNum + " apna purana code parh raha hai...");
@@ -851,11 +910,11 @@ public class YonuService extends Service {
 
             String currentCode = fetchFileFromGitHub(targetFile);
             if (currentCode == null || currentCode.isEmpty()) {
-                throw new Exception("GitHub se purana code nahi mil saka (Token check karein)");
+                throw new Exception("GitHub se purana code nahi mil saka");
             }
 
             showLiveStep("Naya feature code mein jor raha hoon...");
-            String upgradePrompt = "You are Big Yonu Self-Evolving Architect. Carefully add the requested feature into this existing Java file.\n"
+            String upgradePrompt = "You are Big Yonu Self-Evolving Architect. Carefully add the requested feature into the existing Java code without breaking anything.\n"
                     + "Return ONLY the complete updated Java source code (NO markdown backticks, NO explanation).\n"
                     + "Requested Feature: " + instruction + "\n\nExisting Code:\n" + currentCode;
 
@@ -864,7 +923,7 @@ public class YonuService extends Service {
                     .replace("```", "")
                     .trim();
 
-            if (!upgradedCode.contains("package com.bigyonu.agent;")) {
+            if (!upgradedCode.contains("package com.bigyonu.agent;") || !upgradedCode.endsWith("}")) {
                 throw new Exception("Upgraded code structure incomplete");
             }
 
@@ -876,19 +935,18 @@ public class YonuService extends Service {
 
             hideLiveStep();
             markGlobeComplete(handNum, globe, null);
-            say("(THINK) Boss, maine khud ko upgrade karne ka naya code tayyar kar liya hai. Kya main isay GitHub par push kar doon?");
+            say("(THINK) Maine khud ko upgrade karne ka naya code tayyar kar liya hai, kya main isay GitHub par push kar doon? Ji Boss.");
         } catch (Exception e) {
             handsMemory.put(handNum, "EVOLVE ERROR - " + e.getMessage());
             hideLiveStep();
             h.post(() -> { if (globe != null) globe.setText("⚠️ #" + handNum + "\nERROR"); });
-            say("(SAD) Boss, self-upgrade mein masla aaya: " + e.getMessage());
+            say("(SAD) Self-upgrade mein masla aaya: " + e.getMessage() + ". Ji Boss.");
         }
     }
-
     private String fetchFileFromGitHub(String filePath) {
         try {
             String token = sp.getString("github_token", "").trim();
-            String repo = sp.getString("github_repo", "Sahil746-svg/bigYonu-").trim();
+            String repo = sp.getString("github_repo", "Sahil746-svg/bigYonu").trim();
             if (token.isEmpty()) return null;
 
             String apiUrl = "https://" + String.join(".", "api", "github", "com") + "/repos/" + repo + "/contents/" + filePath;
@@ -917,7 +975,7 @@ public class YonuService extends Service {
     private boolean pushFileToGitHub(String filePath, String content, String commitMsg) {
         try {
             String token = sp.getString("github_token", "").trim();
-            String repo = sp.getString("github_repo", "Sahil746-svg/bigYonu-").trim();
+            String repo = sp.getString("github_repo", "Sahil746-svg/bigYonu").trim();
             if (token.isEmpty()) return false;
 
             String apiUrl = "https://" + String.join(".", "api", "github", "com") + "/repos/" + repo + "/contents/" + filePath;
@@ -929,7 +987,6 @@ public class YonuService extends Service {
                 getConn.setRequestProperty("Authorization", "Bearer " + token);
                 getConn.setRequestProperty("Accept", "application/vnd.github+json");
                 getConn.setConnectTimeout(20000);
-                getConn.setReadTimeout(20000);
                 if (getConn.getResponseCode() == 200) {
                     BufferedReader br = new BufferedReader(new InputStreamReader(getConn.getInputStream(), StandardCharsets.UTF_8));
                     StringBuilder sb = new StringBuilder();
@@ -992,9 +1049,10 @@ public class YonuService extends Service {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivity(intent);
         } catch (Exception e) {
-            say("(HAPPY) Boss, file Downloads folder mein save ho gayi hai: " + file.getName());
+            say("(HAPPY) File Downloads folder mein save ho gayi hai: " + file.getName() + ". Ji Boss.");
         }
     }
+
     private String callGeminiAPI(String apiKey, String promptText, boolean forceJson) throws Exception {
         String cleanKey = apiKey.replaceAll("\\s+", "");
         JSONObject part = new JSONObject().put("text", promptText);
@@ -1055,12 +1113,12 @@ public class YonuService extends Service {
                         .getString("text");
             }
 
-            if (idx == modelsToTry.size() - 1) {
+            if (lastCode == 404 && idx == modelsToTry.size() - 1) {
                 discoverLiveFlashModels(host, cleanKey, modelsToTry);
             }
 
             try {
-                InputStream errStream = conn.getErrorStream();
+                InputStreamReader errStream = conn.getErrorStream();
                 if (errStream != null) {
                     BufferedReader ebr = new BufferedReader(new InputStreamReader(errStream, StandardCharsets.UTF_8));
                     StringBuilder esb = new StringBuilder();
@@ -1077,7 +1135,7 @@ public class YonuService extends Service {
             } catch (Exception ignored) {}
         }
 
-        throw new Exception("API Code " + lastCode + (lastMsg.isEmpty() ? "" : " - " + lastMsg));
+        throw new Exception("API Code " + lastCode + (lastMsg.isEmpty() ? "" : ": " + lastMsg));
     }
 
     private void discoverLiveFlashModels(String host, String cleanKey, ArrayList<String> modelsToTry) {
@@ -1112,10 +1170,10 @@ public class YonuService extends Service {
     private void say(String m) {
         isSpeaking = true;
         stopListening();
-        h.removeCallbacksAndMessages(null);
+        h.removeCallbacks(heartbeatRunnable);
 
-        float pitch = 0.98f;
-        float rate = 0.95f;
+        float pitch = 0.95f;
+        float rate = 0.92f;
         String cleanText = m;
 
         if (m.contains("(SAD)")) {
@@ -1123,15 +1181,15 @@ public class YonuService extends Service {
             rate = 0.78f;
             cleanText = m.replace("(SAD)", "").trim();
         } else if (m.contains("(HAPPY)")) {
-            pitch = 1.18f;
-            rate = 1.08f;
+            pitch = 1.14f;
+            rate = 1.04f;
             cleanText = m.replace("(HAPPY)", "").trim();
         } else if (m.contains("(SOFT)")) {
-            pitch = 0.92f;
-            rate = 0.82f;
+            pitch = 0.90f;
+            rate = 0.80f;
             cleanText = m.replace("(SOFT)", "").trim();
         } else if (m.contains("(THINK)")) {
-            pitch = 0.95f;
+            pitch = 0.88f;
             rate = 0.86f;
             cleanText = m.replace("(THINK)", "").trim();
         }
@@ -1144,7 +1202,8 @@ public class YonuService extends Service {
             tts.speak(cleanText, TextToSpeech.QUEUE_FLUSH, params, "YONUID");
         }
 
-        long fallbackDelay = Math.max(3000, cleanText.length() * 65L);
+        startProactiveHeartbeat();
+        long fallbackDelay = Math.max(2500, cleanText.length() * 65L);
         h.postDelayed(() -> {
             if (isSpeaking) {
                 isSpeaking = false;
