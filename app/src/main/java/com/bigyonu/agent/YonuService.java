@@ -1118,7 +1118,7 @@ public class YonuService extends Service {
             }
 
             try {
-                InputStreamReader errStream = conn.getErrorStream();
+                java.io.InputStream errStream = conn.getErrorStream();
                 if (errStream != null) {
                     BufferedReader ebr = new BufferedReader(new InputStreamReader(errStream, StandardCharsets.UTF_8));
                     StringBuilder esb = new StringBuilder();
