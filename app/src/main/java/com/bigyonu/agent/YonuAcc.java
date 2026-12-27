@@ -5,14 +5,21 @@ import android.accessibilityservice.GestureDescription;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.graphics.Path;
 import android.graphics.Rect;
+import android.os.Build;
 import android.os.Bundle;
+import android.util.Base64;
 import android.util.DisplayMetrics;
+import android.view.Display;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 
+import java.io.ByteArrayOutputStream;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 public class YonuAcc extends AccessibilityService {
 
@@ -38,6 +45,7 @@ public class YonuAcc extends AccessibilityService {
         super.onDestroy();
         instance = null;
     }
+
     public String dumpScreenDetails() {
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) return "Screen empty or locked.";
@@ -102,6 +110,7 @@ public class YonuAcc extends AccessibilityService {
             traverseNode(node.getChild(i), sb, depth + 1);
         }
     }
+
     public boolean clickByText(String targetText) {
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null || targetText == null) return false;
@@ -142,7 +151,6 @@ public class YonuAcc extends AccessibilityService {
         }
         return false;
     }
-
     public boolean typeFast(String textToType) {
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) return false;
@@ -219,7 +227,7 @@ public class YonuAcc extends AccessibilityService {
         if (x <= 0 || y <= 0) return false;
         Path p = new Path();
         p.moveTo(x, y);
-        GestureDescription.StrokeDescription stroke = new GestureDescription.StrokeDescription(p, 0, 800);
+        GestureDescription.StrokeDescription stroke = new GestureDescription.StrokeDescription(p, 0, 650);
         GestureDescription.Builder builder = new GestureDescription.Builder();
         builder.addStroke(stroke);
         return dispatchGesture(builder.build(), null, null);
@@ -258,6 +266,7 @@ public class YonuAcc extends AccessibilityService {
         int cy = dm.heightPixels / 2;
         swipeGesture((int) (dm.widthPixels * 0.15), cy, (int) (dm.widthPixels * 0.85), cy, 300);
     }
+
     public void goBack() {
         performGlobalAction(GLOBAL_ACTION_BACK);
     }
@@ -291,5 +300,54 @@ public class YonuAcc extends AccessibilityService {
             }
         }
         return false;
+    }
+    public String captureScreenBase64() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return "";
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root != null && isSensitiveScreen(root)) return "";
+
+        final String[] resultBase64 = new String[]{""};
+        final CountDownLatch latch = new CountDownLatch(1);
+
+        try {
+            takeScreenshot(Display.DEFAULT_DISPLAY, getMainExecutor(), new TakeScreenshotCallback() {
+                @Override
+                public void onSuccess(ScreenshotResult screenshot) {
+                    try {
+                        Bitmap rawBmp = Bitmap.wrapHardwareBuffer(
+                                screenshot.getHardwareBuffer(),
+                                screenshot.getColorSpace()
+                        );
+                        if (rawBmp != null) {
+                            Bitmap softBmp = rawBmp.copy(Bitmap.Config.ARGB_8888, false);
+                            rawBmp.recycle();
+                            screenshot.getHardwareBuffer().close();
+
+                            int targetW = 540;
+                            int targetH = (int) ((double) softBmp.getHeight() / softBmp.getWidth() * targetW);
+                            Bitmap scaled = Bitmap.createScaledBitmap(softBmp, targetW, targetH, true);
+                            softBmp.recycle();
+
+                            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                            scaled.compress(Bitmap.CompressFormat.JPEG, 70, baos);
+                            scaled.recycle();
+
+                            resultBase64[0] = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
+                        }
+                    } catch (Exception ignored) {
+                    } finally {
+                        latch.countDown();
+                    }
+                }
+
+                @Override
+                public void onFailure(int errorCode) {
+                    latch.countDown();
+                }
+            });
+            latch.await(3, TimeUnit.SECONDS);
+        } catch (Exception ignored) {}
+
+        return resultBase64[0];
     }
 }
