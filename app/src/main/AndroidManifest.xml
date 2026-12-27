@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+<manifest xmlns:android="http://android.com"
     package="com.bigyonu.agent">
 
     <uses-permission android:name="android.permission.INTERNET" />
@@ -15,6 +15,7 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
 
     <queries>
         <intent>
@@ -26,7 +27,7 @@
     <application
         android:allowBackup="false"
         android:icon="@drawable/image_39086718"
-        android:label="Big Yoonu"
+        android:label="Big Yonu"
         android:roundIcon="@drawable/image_39086718"
         android:supportsRtl="true"
         android:theme="@style/Theme.AppCompat.DayNight.NoActionBar"
@@ -52,7 +53,7 @@
             android:name=".YonuAcc"
             android:enabled="true"
             android:exported="true"
-            android:label="Big Yoonu Autopilot"
+            android:label="Big Yonu Autopilot"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
