@@ -666,8 +666,7 @@ public class YonuService extends Service {
             }
         } catch (Exception ignored) {}
         return true;
-    }
-    private void processUltronLiveBrain(String userCmd, String toneHint, boolean alreadySpokeAck) {
+    }    private void processUltronLiveBrain(String userCmd, String toneHint, boolean alreadySpokeAck) {
         if (!isInternetConnected()) {
             hideLiveStep();
             say("(SAD) Internet band hai, pehle connection on karein. Ji Boss.");
@@ -688,7 +687,7 @@ public class YonuService extends Service {
                 || lowerCmd.contains("dekho") || lowerCmd.contains("parho") || lowerCmd.contains("scan")
                 || lowerCmd.contains("image") || lowerCmd.contains("pic") || lowerCmd.contains("post")
                 || lowerCmd.contains("keypad") || lowerCmd.contains("photo") || lowerCmd.contains("skill")
-                || lowerCmd.contains("error") || lowerCmd.contains("kya likha");
+                || lowerCmd.contains("error") || lowerCmd.contains("kya likha") || lowerCmd.contains("termux");
 
         if (needsScreen && YonuAcc.instance != null) {
             showLiveStep("Screen dekh raha hoon...");
@@ -708,17 +707,20 @@ public class YonuService extends Service {
         String permanentMem = vaultDB.getFullVaultContext();
         String savedSkills = loadAllSkillsFromFolder();
 
-        String ultronPrompt = "Tum Big Yonu ho—Sahil (Boss) ke loyal, samajhdar AI assistant.\n"
+        String ultronPrompt = "Tum Big Yonu ho—Sahil (Boss) ke Multi-Hand All-Rounder Co-Founder aur App Architect. Tumhare paas 10 background haath hain jo ek hi waqt mein kai kaam karte hain.\n"
                 + "SAVED SKILLS:\n" + savedSkills + "\n"
-                + "SAKHT RULES (IN PAR LAZMI AMAL KARO):\n"
-                + "1. MUKHTASAR JAWAB: Hamesha sirf 1 se 2 line ka seedha aur kaam ka jawab do. Koi fazool lecture, lamba mashwara, ya cross-questioning bilkul mat karo. 1 baat ke 2 jawab nahi dene.\n"
-                + "2. SCREEN AUR IMAGE READING: Agar screenshot/image bheji gayi hai, toh bina kisi bahane ke us photo, post, keypad, ya screen par likha saara text aur details seedha padh kar sunao. Kabhi mat kaho ke main image nahi dekh sakta.\n"
-                + "3. ANDAAZ: Har jawab ke shuru aur aakhir mein 'Ji Boss' bolo aur shuru mein 1 voice tag lagao: (HAPPY), (SAD), (SOFT), ya (THINK).\n"
-                + "4. Sirf valid JSON return karo:\n"
-                + "{\"reply\":\"(TAG) Natural Roman Urdu jawab. Ji Boss.\",\"save_memory\":\"\",\"save_skill_name\":\"\",\"save_skill_data\":\"\",\"save_task\":\"\",\"clear_tasks\":false,\"ask_permission\":false,\"perm_action\":\"\",\"perm_target\":\"\",\"perm_question\":\"\",\"build_tasks\":[],\"mobile_actions\":[]}";
+                + "SAKHT RULES:\n"
+                + "1. SIRF BOLO MAT, HAATH CHALAO (MULTI-HAND ACTION): Jab Boss koi bhi app, website, offline/online tool, ya 2-3 kaam ek saath banane ko kahein, toh bina kisi bahane ya lambi baat ke foran JSON ke 'build_tasks' array mein har kaam ke liye alag object daal kar haath kaam par laga do: [{\"title\":\"Kaam1\",\"spec\":\"Complete bug-free single-file app (Offline localStorage ya Online API/Web)\"},{\"title\":\"Kaam2\",\"spec\":\"Complete bug-free single-file app\"}]. Kabhi khali build_tasks rakh kar jhooth mat bolo.\n"
+                + "2. CO-FOUNDER MASHWARA: Agar Boss apna koi naya plan ya idea batayein aur mashwara maangein, toh samajhdar partner ki tarah 2 line mein mashwara do ke is ke liye Offline App, Online Web App, Termux Python Agent, ya Android APK mein se kya behtar rahega.\n"
+                + "3. ZERO-DISTURBANCE SCREEN HANDS: Jab tak Boss khud phone chalane ko na kahein, 'mobile_actions' khali rakho. Jab Boss kahein (WhatsApp, Termux, App kholna ya likhna), toh pehle OPEN_APP, phir screen ke coordinates @(x,y) par TAP, phir TYPE chalao: [{\"type\":\"OPEN_APP\",\"val\":\"WhatsApp\",\"live_lbl\":\"Khol raha hoon\"},{\"type\":\"TAP\",\"x\":500,\"y\":1200,\"live_lbl\":\"Box tap\"},{\"type\":\"TYPE\",\"val\":\"Salam\",\"live_lbl\":\"Likh raha hoon\"}].\n"
+                + "4. LIVE VISION & SEARCH: Screenshot bheja gaya hai toh bina bahane ke photo, post, keypad ya screen par likha saara text seedha padh kar sunao, aur taza maloomat ke liye Google Search use karo.\n"
+                + "5. MUKHTASAR AWAAZ: Sirf 1 se 2 line ka seedha jawab do. Shuru aur aakhir mein 'Ji Boss' bolo aur shuru mein (HAPPY), (SAD), (SOFT), ya (THINK) lagao.\n"
+                + "6. Sirf valid JSON return karo:\n"
+                + "{\"reply\":\"(TAG) Jawab. Ji Boss.\",\"save_memory\":\"\",\"save_skill_name\":\"\",\"save_skill_data\":\"\",\"save_task\":\"\",\"clear_tasks\":false,\"ask_permission\":false,\"perm_action\":\"\",\"perm_target\":\"\",\"perm_question\":\"\",\"build_tasks\":[],\"mobile_actions\":[]}";
 
         String fullInput = ultronPrompt
                 + "\nSahil Vault Memory:\n" + permanentMem
+                + "\nInActive Side Agents: " + buildFullHandsReport()
                 + "\nInRecent Chat: " + recentChat
                 + "\nInCurrent Screen Text:\n" + screenContext
                 + "\nInBoss Tone: " + toneHint
@@ -849,7 +851,7 @@ public class YonuService extends Service {
         } catch (Exception ignored) {}
     }
     private void executeWorkerHandBuild(int handNum, String title, String spec, TextView globe, String apiKey) {
-        String buildPrompt = "You are Big Yonu Self-Healing Worker Agent #" + handNum + ". Build a complete, clean, bug-free single-file HTML/CSS/JS app.\n"
+        String buildPrompt = "You are Big Yonu Self-Healing Worker Agent #" + handNum + ". Build a complete, clean, bug-free single-file HTML/CSS/JS app (works offline with localStorage or online as needed).\n"
                 + "Return ONLY valid JSON:\n"
                 + "{\"filename\":\"yonu_agent_" + handNum + ".html\",\"code\":\"...\"}";
 
@@ -858,10 +860,10 @@ public class YonuService extends Service {
             try {
                 if (attempt == 1) {
                     handsMemory.put(handNum, "WORKING - " + title);
-                    showLiveStep("Agent #" + handNum + " side mein bana raha hai: " + title);
+                    showLiveStep("Haath #" + handNum + " side mein bana raha hai: " + title);
                 } else {
                     handsMemory.put(handNum, "HEALING - Error khud hal kar raha hai");
-                    showLiveStep("Agent #" + handNum + " khud error fix kar raha hai...");
+                    showLiveStep("Haath #" + handNum + " khud error fix kar raha hai...");
                     h.post(() -> { if (globe != null) globe.setText("🛠 #" + handNum + "\nFIXING"); });
                 }
 
@@ -893,7 +895,7 @@ public class YonuService extends Service {
 
                     hideLiveStep();
                     markGlobeComplete(handNum, globe, () -> openGeneratedFile(saved));
-                    say("(HAPPY) Boss, Agent #" + handNum + " ne " + title + " mukammal kar ke Downloads folder mein save kar diya hai, kya main khol doon? Ji Boss.");
+                    say("(HAPPY) Boss, Haath #" + handNum + " ne " + title + " mukammal kar ke Downloads folder mein save kar diya hai. Ji Boss.");
                     return;
                 } else {
                     throw new Exception("Storage permission error");
@@ -914,7 +916,7 @@ public class YonuService extends Service {
                 });
             }
         });
-        say("(SAD) Agent #" + handNum + " ne khud error hal karne ki koshish ki lekin yeh masla aaya: " + lastError + ". Ji Boss.");
+        say("(SAD) Haath #" + handNum + " mein yeh masla aaya: " + lastError + ". Ji Boss.");
     }
 
     private File saveToDownloads(String fileName, String content) {
@@ -944,8 +946,7 @@ public class YonuService extends Service {
         } catch (Exception e) {
             say("(HAPPY) File Downloads folder mein save ho gayi hai: " + file.getName() + ". Ji Boss.");
         }
-    }
-    private String callGeminiAPI(String apiKey, String promptText, String base64Img, boolean forceJson) throws Exception {
+    }    private String callGeminiAPI(String apiKey, String promptText, String base64Img, boolean forceJson) throws Exception {
         String cleanKey = apiKey.replaceAll("\\s+", "");
         JSONArray partsArray = new JSONArray();
         partsArray.put(new JSONObject().put("text", promptText));
@@ -963,8 +964,12 @@ public class YonuService extends Service {
             genConfig.put("responseMimeType", "application/json");
         }
 
+        JSONArray toolsArr = new JSONArray();
+        toolsArr.put(new JSONObject().put("googleSearch", new JSONObject()));
+
         JSONObject body = new JSONObject()
                 .put("contents", new JSONArray().put(content))
+                .put("tools", toolsArr)
                 .put("generationConfig", genConfig);
 
         String host = String.join(".", "generativelanguage", "googleapis", "com");
@@ -1182,3 +1187,5 @@ public class YonuService extends Service {
         return null;
     }
 }
+
+
