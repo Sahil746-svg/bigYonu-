@@ -42,6 +42,7 @@ import android.widget.TextView;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
+import org.json.JSONTokener;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -181,8 +182,7 @@ public class YonuService extends Service {
             }
             h.postDelayed(this, HEARTBEAT_INTERVAL_MS);
         }
-    };
-    private void startProactiveHeartbeat() {
+    };    private void startProactiveHeartbeat() {
         h.removeCallbacks(heartbeatRunnable);
         h.postDelayed(heartbeatRunnable, HEARTBEAT_INTERVAL_MS);
     }
@@ -224,7 +224,8 @@ public class YonuService extends Service {
 
             startForeground(1, notification);
         } catch (Exception ignored) {}
-    }    private void setupFloatingUI() {
+    }
+    private void setupFloatingUI() {
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         int layoutFlag = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
                 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -338,8 +339,7 @@ public class YonuService extends Service {
         h.post(() -> {
             if (liveActionBanner != null) liveActionBanner.setVisibility(View.GONE);
         });
-    }
-    private TextView createPendingGlobe(int handNum) {
+    }    private TextView createPendingGlobe(int handNum) {
         TextView globe = new TextView(this);
         globe.setText("⚙️ #" + handNum + "\nWORKING");
         globe.setTextColor(Color.WHITE);
@@ -682,15 +682,7 @@ public class YonuService extends Service {
             return;
         }
 
-        String lowerCmd = userCmd.toLowerCase();
-        boolean needScreen = lowerCmd.contains("screen") || lowerCmd.contains("click") || lowerCmd.contains("dabao") || lowerCmd.contains("kholo")
-                || lowerCmd.contains("type") || lowerCmd.contains("likho") || lowerCmd.contains("whatsapp") || lowerCmd.contains("youtube")
-                || lowerCmd.contains("dekho") || lowerCmd.contains("parho") || lowerCmd.contains("scan") || lowerCmd.contains("control")
-                || lowerCmd.contains("image") || lowerCmd.contains("pic") || lowerCmd.contains("photo") || lowerCmd.contains("comment")
-                || lowerCmd.contains("keypad") || lowerCmd.contains("keyboard") || lowerCmd.contains("search") || lowerCmd.contains("post")
-                || lowerCmd.contains("error") || lowerCmd.contains("termux") || lowerCmd.contains("skill") || lowerCmd.contains("call");
-
-        if (needScreen && YonuAcc.instance != null) {
+        if (YonuAcc.instance != null) {
             showLiveStep("Screen dekh raha hoon...");
             YonuAcc.instance.captureScreenBase64(base64Img -> {
                 liveChatBrain.execute(() -> executeGeminiWithVision(userCmd, toneHint, alreadySpokeAck, true, base64Img));
@@ -702,21 +694,27 @@ public class YonuService extends Service {
 
     private void executeGeminiWithVision(String userCmd, String toneHint, boolean alreadySpokeAck, boolean needsScreen, String base64Img) {
         String apiKey = sp.getString("gemini_key", "").trim();
-        String screenContext = (needsScreen && YonuAcc.instance != null)
+        String screenContext = (YonuAcc.instance != null)
                 ? YonuAcc.instance.dumpScreenDetails()
-                : "Normal chat mode";
+                : "Accessibility service band hai";
         String permanentMem = vaultDB.getFullVaultContext();
         String savedSkills = loadAllSkillsFromFolder();
 
-        String ultronPrompt = "Tum Big Yonu ho—Sahil (Boss) ke Multi-Hand All-Rounder Co-Founder aur App Architect. Tum apni har skill khud banate ho aur khud upgrade karte ho.\n"
+        boolean hasImage = (base64Img != null && base64Img.length() > 100);
+        String visionStatus = hasImage
+                ? "LIVE SCREENSHOT ATTACHED HAI: Image aur Screen Text dono ko dekho."
+                : "SCREEN TEXT AVAILABLE HAI: Neeche diye gaye Current Screen Text se screen parho.";
+
+        String ultronPrompt = "Tum Big Yonu ho—Sahil (Boss) ke Multi-Hand All-Rounder Co-Founder aur Mobile Controller.\n"
                 + "SAVED SKILLS:\n" + savedSkills + "\n"
+                + "VISION STATUS: " + visionStatus + "\n"
                 + "SAKHT RULES:\n"
-                + "1. SIRF BOLO MAT, HAATH CHALAO (MULTI-HAND ACTION): Jab Boss koi bhi app, website, offline/online game, script, ya tool banane ko kahein to pehle mukammal plan bata kar ijazat lo (ask_permission:true, perm_action:'START_BUILD'), aur jab Boss ijazat dein to 'build_tasks' mein projects banao.\n"
-                + "2. CO-FOUNDER MASHWARA: Agar Boss apna koi naya plan ya idea batayein aur mashwara maangein, to sahi aur ghalat pe logic ke saath behes karo (blind agree mat karo).\n"
-                + "3. ZERO-DISTURBANCE SCREEN HANDS & TYPING: Jab tak Boss khud phone chalane ko na kahein, 'mobile_actions' KHALI [] rakho. Jab Boss kahein tabhi screen control chalao (OPEN_APP, CLICK, TAP, TYPE, TYPE_HINT, CLEAR, SCROLL_DOWN, SCROLL_UP, BACK, HOME).\n"
-                + "4. LIVE VISION & SEARCH: Screenshot bheja gaya hai to bina bahane ke photo, post, keypad ya screen ko dekh kar foran jawab do.\n"
-                + "5. MUKHTASAR AWAAZ: Sirf 1 se 2 line ka seedha jawab do. Shuru aur aakhir mein 'Ji Boss' bolo aur shuru mein sahi mood tag lagao: (SAD), (HAPPY), (SOFT), ya (THINK).\n"
-                + "6. Sirf valid JSON return karo:\n"
+                + "1. LIVE SCREEN DEKHNA: Tumhe har waqt mobile ki live screen ka text aur screenshot mil raha hai. Kabhi mat kehna ke 'normal chat khula hai' ya 'nazar nahi aa raha'—jo app ya text screen par hai usay parh kar seedha jawab do.\n"
+                + "2. MOBILE SCREEN CONTROL: Jab bhi Boss koi app kholne, click karne, type karne, scroll karne, back ya home karne ko kahein, to lazmi 'mobile_actions' array mein actions bharo. Available types: OPEN_APP (val: app name), CLICK (val: button text), TAP (x, y), TYPE (val: text, hint: field name), CLEAR, SCROLL_DOWN, SCROLL_UP, BACK, HOME.\n"
+                + "3. MULTI-HAND BUILD: Jab Boss koi app/website/game banane ko kahein to pehle plan bata kar ijazat lo (ask_permission:true, perm_action:'START_BUILD'), aur ijazat milne par 'build_tasks' mein banao.\n"
+                + "4. CO-FOUNDER MASHWARA: Agar Boss mashwara maangein to logic ke saath sahi aur ghalat batao.\n"
+                + "5. MUKHTASAR AWAAZ: Sirf 1 se 2 line ka jawab do. Shuru aur aakhir mein 'Ji Boss' bolo aur shuru mein mood tag lagao: (SAD), (HAPPY), (SOFT), ya (THINK).\n"
+                + "6. Sirf pure JSON object return karo (bina quotes ya markdown ke):\n"
                 + "{\"reply\":\"(TAG) Jawab, Ji Boss.\",\"save_memory\":\"\",\"save_skill_name\":\"\",\"save_skill_data\":\"\",\"save_task\":\"\",\"clear_tasks\":false,\"ask_permission\":false,\"perm_action\":\"\",\"perm_target\":\"\",\"perm_question\":\"\",\"build_tasks\":[],\"mobile_actions\":[]}";
 
         String fullInput = ultronPrompt
@@ -725,9 +723,11 @@ public class YonuService extends Service {
                 + "\nRecent Chat:\n" + recentChat
                 + "\nCurrent Screen Text:\n" + screenContext
                 + "\nBoss Tone: " + toneHint
-                + "\nBoss Said: " + userCmd;
-        try {
-            String raw = callGeminiAPI(apiKey, fullInput, base64Img, true).trim();
+                + "\nBoss Said: " + userCmd;        try {
+            String raw = callGeminiAPI(apiKey, fullInput, hasImage ? base64Img : null, true).trim();
+            if (raw.startsWith("\"") && raw.endsWith("\"")) {
+                raw = new JSONTokener(raw).nextValue().toString();
+            }
             int firstBrace = raw.indexOf("{");
             int lastBrace = raw.lastIndexOf("}");
             if (firstBrace != -1 && lastBrace != -1 && lastBrace > firstBrace) {
@@ -849,8 +849,7 @@ public class YonuService extends Service {
                 say("(SAD) Rabte mein masla aaya: " + err + ". Ji Boss.");
             }
         }
-    }
-    private void runNightlyMemoryCompression() {
+    }    private void runNightlyMemoryCompression() {
         try {
             String apiKey = sp.getString("gemini_key", "").trim();
             if (apiKey.isEmpty()) return;
@@ -863,7 +862,7 @@ public class YonuService extends Service {
 
     private void executeWorkerHandBuild(int handNum, String title, String spec, TextView globe, String apiKey) {
         String buildPrompt = "You are Big Yonu Self-Healing Worker Agent #" + handNum + ". Build a complete, clean, bug-free file.\n"
-                + "Return ONLY valid JSON:\n"
+                + "Return ONLY pure JSON object (no quotes around JSON):\n"
                 + "{\"filename\":\"yonu_agent_" + handNum + ".html\",\"code\":\"...\"}";
 
         String lastError = "";
@@ -883,6 +882,9 @@ public class YonuService extends Service {
                         : buildPrompt + "\nTask: " + title + " - " + spec + "\nPrevious error: " + lastError + ". Fix it completely.";
 
                 String raw = callGeminiAPI(apiKey, promptToSend, null, true).trim();
+                if (raw.startsWith("\"") && raw.endsWith("\"")) {
+                    raw = new JSONTokener(raw).nextValue().toString();
+                }
                 int firstBrace = raw.indexOf("{");
                 int lastBrace = raw.lastIndexOf("}");
                 if (firstBrace != -1 && lastBrace != -1 && lastBrace > firstBrace) {
@@ -957,8 +959,7 @@ public class YonuService extends Service {
         } catch (Exception e) {
             say("(HAPPY) File Downloads folder mein save ho gayi hai: " + file.getName() + ". Ji Boss.");
         }
-    }
-    private String callGeminiAPI(String apiKey, String promptText, String base64Img, boolean forceJson) throws Exception {
+    }    private String callGeminiAPI(String apiKey, String promptText, String base64Img, boolean forceJson) throws Exception {
         String cleanKey = apiKey.replaceAll("\\s+", "");
         JSONArray partsArray = new JSONArray();
         partsArray.put(new JSONObject().put("text", promptText));
@@ -1150,4 +1151,8 @@ public class YonuService extends Service {
         return null;
     }
 }
+
+
+
+
 
