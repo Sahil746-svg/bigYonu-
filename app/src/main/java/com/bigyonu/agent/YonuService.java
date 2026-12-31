@@ -101,6 +101,7 @@ public class YonuService extends Service {
     private String pendingExtraPayload = "";
     private String pendingExtraTitle = "";
     private File pendingTargetFile = null;
+
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         return START_STICKY;
@@ -182,6 +183,7 @@ public class YonuService extends Service {
             h.postDelayed(this, HEARTBEAT_INTERVAL_MS);
         }
     };
+
     private void startProactiveHeartbeat() {
         h.removeCallbacks(heartbeatRunnable);
         h.postDelayed(heartbeatRunnable, HEARTBEAT_INTERVAL_MS);
@@ -225,6 +227,7 @@ public class YonuService extends Service {
             startForeground(1, notification);
         } catch (Exception ignored) {}
     }
+
     private void setupFloatingUI() {
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         int layoutFlag = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
@@ -423,6 +426,7 @@ public class YonuService extends Service {
             }
         });
     }
+
     private void setupSpeechRecognizer() {
         try {
             if (sr != null) {
@@ -535,6 +539,7 @@ public class YonuService extends Service {
         }
         isListening = false;
     }
+
     private String buildFullHandsReport() {
         if (handsMemory.isEmpty()) return "Abhi side par koi kaam pending nahi hai";
         StringBuilder sb = new StringBuilder();
@@ -657,7 +662,9 @@ public class YonuService extends Service {
         }
         say("(HAPPY) Ji Boss.");
         h.postDelayed(this::hideLiveStep, 2000);
-    }    private boolean isInternetConnected() {
+    }
+
+    private boolean isInternetConnected() {
         try {
             ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
             if (cm != null) {
@@ -726,6 +733,7 @@ public class YonuService extends Service {
                 + "\nCurrent Screen Text:\n" + screenContext
                 + "\nBoss Tone: " + toneHint
                 + "\nBoss Said: " + userCmd;
+
         try {
             String raw = callGeminiAPI(apiKey, fullInput, base64Img, true).trim();
             int firstBrace = raw.indexOf("{");
@@ -798,13 +806,13 @@ public class YonuService extends Service {
                                     else if ("TAP".equals(type)) YonuAcc.instance.tapAt(x, y);
                                     else if ("TYPE".equals(type)) {
                                         if (!hint.isEmpty()) {
-                                            YonuAcc.instance.clickByHint(hint);
+                                            YonuAcc.instance.clickByText(hint);
                                             Thread.sleep(350);
                                         }
                                         YonuAcc.instance.typeFast(val);
                                     }
                                     else if ("TYPE_HINT".equals(type)) {
-                                        YonuAcc.instance.clickByHint(hint);
+                                        YonuAcc.instance.clickByText(hint);
                                         Thread.sleep(350);
                                         YonuAcc.instance.typeByHint(hint, val);
                                     }
@@ -850,6 +858,7 @@ public class YonuService extends Service {
             }
         }
     }
+
     private void runNightlyMemoryCompression() {
         try {
             String apiKey = sp.getString("gemini_key", "").trim();
@@ -1033,6 +1042,7 @@ public class YonuService extends Service {
 
         throw new Exception("API Code " + lastCode + (lastMsg.isEmpty() ? "" : ": " + lastMsg));
     }
+
     private final Runnable speechFallbackRunnable = () -> {
         if (isSpeaking) {
             isSpeaking = false;
@@ -1150,4 +1160,6 @@ public class YonuService extends Service {
         return null;
     }
 }
+
+
 
